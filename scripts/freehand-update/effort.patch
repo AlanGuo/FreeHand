@@ -1,0 +1,52 @@
+--- a/src/freehand/tui.py
++++ b/src/freehand/tui.py
+@@ -45,12 +45,12 @@
+ from prompt_toolkit.selection import PasteMode, SelectionState, SelectionType
+ from prompt_toolkit.utils import get_cwidth
+ 
+-from freehand import meter
++from freehand import meter, session
+ 
+ Fragments = list[tuple[str, str]]
+ SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
+              ("enter", "send"), ("alt+enter", "new line"), ("↑ ↓", "history"), ("ctrl+r", "search history"),
+-             ("ctrl+g", "edit in $EDITOR"), ("alt+p", "switch model"),
++             ("ctrl+g", "edit in $EDITOR"), ("alt+p", "switch model"), ("shift+↑ ↓", "reasoning effort"),
+              ("esc", "stop the model"), ("esc esc", "rewind, or clear"), ("ctrl+o", "command output"),
+              ("ctrl+v", "paste an image"), ("pgup pgdn", "scroll"), ("ctrl+f", "search"),
+              ("alt+↑ ↓", "your messages"), ("ctrl+l", "redraw"), ("ctrl+d", "quit")]
+@@ -103,6 +103,9 @@
+ 
+ 
+ class Host(Protocol):
++    agent: Any
++
++    def set_config(self, key: str, value: Any) -> None: ...
+     busy: bool
+     palette: dict[str, str]
+ 
+@@ -1131,6 +1134,24 @@
+             self.left = self.buffer.text
+             self.app.exit(result=HISTORY)
+ 
++        @kb.add(Keys.ShiftUp, filter=typing & ~helping)
++        @kb.add(Keys.ShiftDown, filter=typing & ~helping)
++        def _(event: Any) -> None:
++            if self.host.busy:
++                self.flash("Change reasoning effort after the current turn", 2.0)
++                return
++            cfg = self.host.agent.cfg
++            levels = session.model_efforts(cfg)
++            if len(levels) < 2:
++                self.flash("No other reasoning level available", 2.0)
++                return
++            current = cfg.get("reasoning_effort")
++            step = 1 if event.key_sequence[-1].key == Keys.ShiftUp else -1
++            index = levels.index(session.fit_effort(current, levels))
++            level = levels[(index + step) % len(levels)] if current in levels else levels[index]
++            self.host.set_config("reasoning_effort", level)
++            self.flash(f"Reasoning effort: {level}", 1.5)
++
+         @kb.add("escape", "p", filter=typing)
+         @kb.add("escape", "P", filter=typing)
+         def _(event: Any) -> None:

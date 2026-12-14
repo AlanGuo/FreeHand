@@ -29,7 +29,7 @@ from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.key_binding.bindings.vi import TextObjectType, create_operator_decorator, vi_register_names
 from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, Window
+from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, VSplit, Window
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl, UIContent, UIControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
@@ -45,12 +45,12 @@ from prompt_toolkit.layout.utils import explode_text_fragments
 from prompt_toolkit.selection import PasteMode, SelectionState, SelectionType
 from prompt_toolkit.utils import get_cwidth
 
-from freehand import meter
+from freehand import meter, session
 
 Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
              ("enter", "send"), ("alt+enter", "new line"), ("↑ ↓", "history"), ("ctrl+r", "search history"),
-             ("ctrl+g", "edit in $EDITOR"), ("alt+p", "switch model"),
+             ("ctrl+g", "edit in $EDITOR"), ("alt+p", "switch model"), ("shift+↑ ↓", "reasoning effort"),
              ("esc", "stop the model"), ("esc esc", "rewind, or clear"), ("ctrl+o", "command output"),
              ("ctrl+v", "paste an image"), ("pgup pgdn", "scroll"), ("ctrl+f", "search"),
              ("alt+↑ ↓", "your messages"), ("ctrl+l", "redraw"), ("ctrl+d", "quit")]
@@ -103,6 +103,9 @@ def run_question(app: Application[Any], **kwargs: Any) -> Any:
 
 
 class Host(Protocol):
+    agent: Any
+
+    def set_config(self, key: str, value: Any) -> None: ...
     busy: bool
     palette: dict[str, str]
 
@@ -417,8 +420,9 @@ class ScreenLog:
             join = wrapped
         return textwrap.dedent("\n".join(out)) if len(out) > 1 else "\n".join(out)
 
-    def window(self) -> Window:
-        return Window(LogControl(self), wrap_lines=False)
+    def window(self) -> VSplit:
+        control = LogControl(self)
+        return VSplit([Window(control, wrap_lines=False), Window(control.bar, width=1)])
 
 
 def cells(text: str, start: int, end: int) -> str:
@@ -528,9 +532,50 @@ class LogConsole:
             self.log.splice(self.starts[n], "".join(texts), whole=n == 0 and not preserve_view)
 
 
+class LogScrollbar(UIControl):
+    def __init__(self, log: ScreenLog) -> None:
+        self.log = log
+        self.grab: int | None = None
+        self.start = self.size = self.travel = self.limit = 0
+
+    def create_content(self, width: int, height: int) -> UIContent:
+        with self.log.lock:
+            self.limit = max(0, self.log._count() - height)
+            offset = min(self.limit, self.log.offset)
+        if height < 2 or not self.limit or not offset:
+            self.size = 0
+            return UIContent(get_line=lambda i: [("", " ")], line_count=height)
+        self.size = min(height - 1, max(1, round(height * height / (height + self.limit))))
+        self.travel = height - self.size
+        # Keep the bottom reachable even when only a few lines remain in a long log.
+        self.start = min(self.travel - 1, round((self.limit - offset) * self.travel / self.limit))
+        return UIContent(get_line=lambda i: [("class:rule", "█") if self.start <= i < self.start + self.size
+                                             else ("class:rule", "│")], line_count=height)
+
+    def mouse_handler(self, mouse_event: MouseEvent) -> Any:
+        kind, y = mouse_event.event_type, mouse_event.position.y
+        if kind == MouseEventType.MOUSE_UP:
+            self.grab = None
+        elif kind in (MouseEventType.SCROLL_UP, MouseEventType.SCROLL_DOWN):
+            self.log.scroll(3 if kind == MouseEventType.SCROLL_UP else -3)
+        elif mouse_event.button == MouseButton.LEFT and kind == MouseEventType.MOUSE_DOWN:
+            self.grab = None
+            if self.size:
+                if self.start <= y < self.start + self.size:
+                    self.grab = y - self.start
+                else:
+                    self.log.scroll(self.log.page if y < self.start else -self.log.page)
+        elif (kind == MouseEventType.MOUSE_MOVE and mouse_event.button == MouseButton.LEFT
+              and self.grab is not None and self.travel):
+            pos = max(0, min(self.travel, y - self.grab))
+            if pos != self.start or not self.size:
+                self.log.show_line(round(pos * self.limit / self.travel))
+
+
 class LogControl(UIControl):
     def __init__(self, log: ScreenLog) -> None:
         self.log = log
+        self.bar = LogScrollbar(log)
         self.lines: list[Fragments] = []
 
     def create_content(self, width: int, height: int) -> UIContent:
@@ -542,6 +587,10 @@ class LogControl(UIControl):
 
     def mouse_handler(self, mouse_event: MouseEvent) -> Any:
         kind, at = mouse_event.event_type, mouse_event.position
+        if kind == MouseEventType.MOUSE_DOWN:
+            self.bar.grab = None
+        elif self.bar.grab is not None:
+            return self.bar.mouse_handler(mouse_event)
         if kind == MouseEventType.SCROLL_UP:
             self.log.scroll(3)
         elif kind == MouseEventType.SCROLL_DOWN:
@@ -1131,6 +1180,24 @@ class InputArea:
             self.left = self.buffer.text
             self.app.exit(result=HISTORY)
 
+        @kb.add(Keys.ShiftUp, filter=typing & ~helping)
+        @kb.add(Keys.ShiftDown, filter=typing & ~helping)
+        def _(event: Any) -> None:
+            if self.host.busy:
+                self.flash("Change reasoning effort after the current turn", 2.0)
+                return
+            cfg = self.host.agent.cfg
+            levels = session.model_efforts(cfg)
+            if len(levels) < 2:
+                self.flash("No other reasoning level available", 2.0)
+                return
+            current = cfg.get("reasoning_effort")
+            step = 1 if event.key_sequence[-1].key == Keys.ShiftUp else -1
+            index = levels.index(session.fit_effort(current, levels))
+            level = levels[(index + step) % len(levels)] if current in levels else levels[index]
+            self.host.set_config("reasoning_effort", level)
+            self.flash(f"Reasoning effort: {level}", 1.5)
+
         @kb.add("escape", "p", filter=typing)
         @kb.add("escape", "P", filter=typing)
         def _(event: Any) -> None:
@@ -1273,7 +1340,19 @@ class InputArea:
                 return [("class:placeholder", "Write to the model; it reads this before its next step")]
             return [("class:placeholder", "Ask anything · / commands · @ files")]
 
-        control = BufferControl(buffer=self.buffer, input_processors=[ConditionalProcessor(
+        class MessageControl(BufferControl):
+            def mouse_handler(control, mouse_event: MouseEvent) -> Any:
+                result = super().mouse_handler(mouse_event)
+                if (self.log is not None and mouse_event.event_type == MouseEventType.MOUSE_UP
+                        and mouse_event.button in (MouseButton.LEFT, MouseButton.UNKNOWN)
+                        and self.buffer.selection_state):
+                    # Read the immutable document so copying leaves the draft and selection intact.
+                    _, data = self.buffer.document.cut_selection()
+                    if data.text:
+                        self.log.on_copy(data.text)
+                return result
+
+        control = MessageControl(buffer=self.buffer, input_processors=[ConditionalProcessor(
             AfterInput(placeholder), filter=Condition(lambda: not self.buffer.text)), ShellMark()])
         self.input_window = Window(control, height=Dimension(min=1, max=12), wrap_lines=True,
                                    get_line_prefix=prefix, dont_extend_height=True)
