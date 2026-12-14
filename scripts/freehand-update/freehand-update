@@ -6,6 +6,9 @@ case "$#" in
     *) echo 'Usage: freehand-update [--repair]' >&2; exit 2 ;;
 esac
 python="$(uv tool dir)/freehand-ai/bin/python"
+if ! "$python" -IB -c 'from PIL import Image' 2>/dev/null; then
+    uv pip install --python "$python" 'pillow>=12.3'
+fi
 patches="$HOME/.local/share/freehand-update"
 cd "$("$python" -IB -c 'from freehand import tui; from pathlib import Path; print(Path(tui.__file__).parent)')"
 tmp=$(mktemp -d .freehand.XXXXXX)
@@ -16,7 +19,7 @@ check() {
 import freehand, sys
 from pathlib import Path
 freehand.__path__.insert(0, str(Path(sys.argv[1]).resolve()))
-if sys.argv[2] in ("input_copy", "scrollbar"):
+if sys.argv[2] in ("input_copy", "scrollbar", "previews"):
     import runpy
     runpy.run_path(str(Path(sys.argv[3]) / (sys.argv[2] + ".py")))
     raise SystemExit(0)
@@ -49,7 +52,7 @@ for text, start, end, expected in [
         raise SystemExit(10)
 END
 }
-for name in selection effort input_copy scrollbar; do
+for name in selection effort input_copy scrollbar previews; do
     if check "$name"; then
         continue
     else
@@ -71,4 +74,4 @@ if ! cmp -s "$tmp/tui.py" tui.py; then
     mv "$tmp/tui.py" tui.py
     echo "已应用本地补丁，请重启 FreeHand。"
 fi
-echo "输出选区、推理等级快捷键、输入框自动复制和滚动条测试通过。"
+echo "输出选区、推理等级快捷键、输入框自动复制、滚动条和图片预览测试通过。"

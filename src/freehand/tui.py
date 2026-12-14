@@ -789,6 +789,111 @@ class InputBuffer(Buffer):
         return deleted
 
 
+class ImagePreviews:
+    """A row of draft attachments, six columns by three rows each."""
+
+    def __init__(self, host: Host, buffer: Buffer, full_screen: bool) -> None:
+        self.host, self.buffer = host, buffer
+        program = os.getenv("TERM_PROGRAM", "").lower()
+        self.kitty = full_screen and not os.getenv("TMUX") and (
+            os.getenv("ORCA_IMAGE_PROTOCOL") == "kitty" or program in ("ghostty", "rex")
+            or os.getenv("TERM") in ("xterm-ghostty", "xterm-rex", "xterm-kitty"))
+        self.tiles: dict[int, tuple[bytes, Any]] = {}
+        self.fragments: Fragments = []
+        self.window = Window(FormattedTextControl(lambda: self.fragments), height=3)
+        self.placed: list[int] = []
+        self.frame: Any = None
+
+    def thumbnail(self, data: bytes) -> Any:
+        import base64
+        from io import BytesIO
+        from PIL import Image, ImageOps
+
+        with Image.open(BytesIO(data)) as source:
+            if source.width * source.height > 32_000_000:
+                return None
+            source.thumbnail((94, 94), Image.Resampling.LANCZOS)
+            image = ImageOps.exif_transpose(source).convert("RGBA")
+        tile = Image.new("RGBA", (96, 96), "#888888")
+        tile.paste("#ededed", (1, 1, 95, 95))
+        tile.alpha_composite(image, ((96 - image.width) // 2, (96 - image.height) // 2))
+        if self.kitty:
+            png = BytesIO()
+            tile.save(png, format="PNG")
+            return base64.b64encode(png.getvalue()).decode("ascii")
+        small = tile.convert("RGB").resize((6, 6), Image.Resampling.BOX)
+        return [[("fg:#%02x%02x%02x bg:#%02x%02x%02x" % (small.getpixel((x, y)) + small.getpixel((x, y + 1))), "▀")
+                 for x in range(6)] for y in range(0, 6, 2)]
+
+    def prepare(self, app: Application[Any]) -> None:
+        images = getattr(self.host, "images", {})
+        if not images and not self.tiles:
+            return
+        size = app.output.get_size()
+        visible = {}
+        if images and not app.is_done and size.rows >= 10 and "[Image #" in self.buffer.text:
+            for token in re.findall(r"\[Image #(\d{1,9})\]", self.buffer.text):
+                n = int(token)
+                if n in images:
+                    visible[n] = images[n][1]
+        count = min(8, (size.columns - 1) // 7)
+        tiles = {}
+        for n, data in visible.items():
+            if len(tiles) >= count:
+                break
+            try:
+                old = self.tiles.get(n)
+                tiles[n] = old if old and old[0] is data else (data, self.thumbnail(data))
+            except Exception:  # A bad image must not block editing or sending the draft.
+                tiles[n] = (data, None)
+        if tuple(tiles.items()) == tuple(self.tiles.items()):
+            return
+        self.tiles = tiles
+        self.fragments = []
+        if tiles:
+            for row in range(3):
+                self.fragments.append(("", "\n  " if row else "  "))
+                for i, (n, (_, tile)) in enumerate(tiles.items()):
+                    if i:
+                        self.fragments.append(("", " "))
+                    if tile is None:
+                        self.fragments.append(("class:dim", f"#{n}".center(6)[:6] if row == 1 else "      "))
+                    elif self.kitty:
+                        self.fragments.append(("", "      "))
+                    else:
+                        self.fragments.extend(tile[row])
+
+    def paint(self, app: Application[Any]) -> None:
+        if not self.kitty:
+            return
+        screen = app.renderer.last_rendered_screen
+        pos = screen.visible_windows_to_write_positions.get(self.window) if screen and self.tiles else None
+        frame = (pos.xpos, pos.ypos, pos.width, tuple(self.tiles.items())) if pos else None
+        if frame == self.frame:
+            return
+        self.frame = frame
+        out = app.output
+        for key in self.placed:
+            out.write_raw(f"\x1b_Ga=d,d=I,i={key},q=2\x1b\\")
+        self.placed.clear()
+        if pos:
+            out.write_raw("\x1b7")
+            for index, (_, payload) in enumerate(self.tiles.values()):
+                if not payload:
+                    continue
+                key = (os.getpid() << 8) + index + 1
+                self.placed.append(key)
+                out.cursor_goto(pos.ypos + 1, pos.xpos + 3 + index * 7)
+                header = f"a=T,f=100,i={key},c=6,r=3,C=1,q=2,"
+                for start in range(0, len(payload), 4096):
+                    chunk = payload[start:start + 4096]
+                    more = int(start + len(chunk) < len(payload))
+                    out.write_raw(f"\x1b_G{header}m={more};{chunk}\x1b\\")
+                    header = "q=2,"
+            out.write_raw("\x1b8")
+        out.flush()
+
+
 class InputArea:
     """One Application, run once per message: `read()` returns the text when Enter sends it."""
 
@@ -814,12 +919,15 @@ class InputArea:
         self.bar_origin = (0, 12)                          # where the footer's bar is: (column, cells)
         self.bar_kind = "wide"                             # meter.KINDS
         self.log = log
+        self.previews = ImagePreviews(host, self.buffer, log is not None)
         self.app = Application(layout=Layout(self._layout() if log is None else HSplit([log.window(), self._layout()]),
                                              focused_element=self.input_window),
                                key_bindings=self._bindings(), style=style, erase_when_done=log is None,
                                full_screen=log is not None, refresh_interval=0.12, input=input, output=output,
                                mouse_support=Condition(lambda: log is not None and mouse_capture[0]),
                                editing_mode=EditingMode.VI if vim else EditingMode.EMACS)
+        self.app.before_render += self.previews.prepare
+        self.app.after_render += self.previews.paint
         if log is not None:
             hold_screen(self.app)
 
@@ -1368,6 +1476,7 @@ class InputArea:
                                          Window(height=1)]), filter=busy & ~staging),
             ConditionalContainer(Window(FormattedTextControl(self._stage), height=meter.STAGE_ROWS), filter=staging),
             Window(char="─", height=1, style=rule),
+            ConditionalContainer(self.previews.window, ~finding & Condition(lambda: bool(self.previews.fragments))),
             ConditionalContainer(self.input_window, filter=~finding),
             ConditionalContainer(self.find_window, filter=finding),
             Window(char="─", height=1, style=rule),
