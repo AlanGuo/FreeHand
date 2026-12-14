@@ -12,8 +12,6 @@ from freehand.tui import ScreenLog
 log = ScreenLog()
 log.write("中文 Stable\n" * 100)
 pane = log.window()
-if not hasattr(pane, "children"):
-    raise SystemExit(10)
 copies = []
 log.on_copy = copies.append
 

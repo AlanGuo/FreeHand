@@ -26,8 +26,6 @@ async def test():
             mouse(E.MOUSE_MOVE, 9)
             copy.assert_not_called()
             mouse(E.MOUSE_UP, 9)
-            if not copy.called:
-                raise SystemExit(10)
             copy.assert_called_once_with("Stable", area.app.output)
             assert area.buffer.selection_state and area.buffer.text == draft
             copy.reset_mock()

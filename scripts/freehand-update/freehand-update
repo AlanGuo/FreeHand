@@ -1,77 +1,72 @@
-#!/bin/sh
-set -eu
-case "$#" in
-    0) uv tool upgrade freehand-ai ;;
-    1) [ "$1" = --repair ] || { echo 'Usage: freehand-update [--repair]' >&2; exit 2; } ;;
-    *) echo 'Usage: freehand-update [--repair]' >&2; exit 2 ;;
-esac
-python="$(uv tool dir)/freehand-ai/bin/python"
-if ! "$python" -IB -c 'from PIL import Image' 2>/dev/null; then
-    uv pip install --python "$python" 'pillow>=12.3'
-fi
-patches="$HOME/.local/share/freehand-update"
-cd "$("$python" -IB -c 'from freehand import tui; from pathlib import Path; print(Path(tui.__file__).parent)')"
-tmp=$(mktemp -d .freehand.XXXXXX)
-trap 'rm -f "$tmp/tui.py"; rmdir "$tmp"' EXIT
-cp -p tui.py "$tmp/tui.py"
-check() {
-    "$python" -IB - "$tmp" "$1" "$patches" <<'END'
-import freehand, sys
+#!/usr/bin/env python3
+"""Update the dedicated personal checkout, then install a non-editable uv tool."""
+import fcntl
+import os
 from pathlib import Path
-freehand.__path__.insert(0, str(Path(sys.argv[1]).resolve()))
-if sys.argv[2] in ("input_copy", "scrollbar", "previews"):
-    import runpy
-    runpy.run_path(str(Path(sys.argv[3]) / (sys.argv[2] + ".py")))
-    raise SystemExit(0)
-if sys.argv[2] == "effort":
-    from freehand import tui
-    from prompt_toolkit.keys import Keys
-    from unittest.mock import Mock
-    keys = {b.keys for b in tui.InputArea._bindings(Mock()).bindings}
-    if not keys.intersection({(Keys.ShiftUp,), (Keys.ShiftDown,)}):
-        raise SystemExit(10)
-    if not {(Keys.ShiftUp,), (Keys.ShiftDown,)} <= keys:
-        raise SystemExit("新版已占用部分 Shift 方向键，停止应用快捷键补丁。")
-    raise SystemExit(0)
+import subprocess
+import sys
 
-from freehand.tui import LogControl, ScreenLog
-from prompt_toolkit.data_structures import Point
-from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType as E
+FORK = "https://github.com/AlanGuo/FreeHand.git"
+UPSTREAM = "https://github.com/microsoft/FreeHand.git"
 
-for text, start, end, expected in [
-    ("1234Stable", 8, 9, "le"), ("中文Stable", 6, 7, "le"), ("中文测试", 3, 2, "测试")
-]:
-    log = ScreenLog()
-    log.write(text)
-    control = LogControl(log)
-    control.create_content(80, 10)
-    for kind, x in [(E.MOUSE_DOWN, start), (E.MOUSE_MOVE, end)]:
-        control.mouse_handler(MouseEvent(Point(x, 0), kind, MouseButton.LEFT, frozenset()))
-    lit = "".join(t for style, t in log.view(10)[0] if "reverse" in style)
-    if log.selected() != expected or lit != expected:
-        raise SystemExit(10)
-END
-}
-for name in selection effort input_copy scrollbar previews; do
-    if check "$name"; then
-        continue
-    else
-        status=$?
-        [ "$status" = 10 ] || exit "$status"
-    fi
-    if ! (cd "$tmp" && git apply --no-index -p3 "$patches/$name.patch") || ! check "$name"; then
-        echo "$name 补丁不兼容，未写入任何本地补丁。" >&2
-        exit 1
-    fi
-done
-"$python" -IB - "$tmp" "$patches/check.py" <<'END'
-import freehand, runpy, sys
-from pathlib import Path
-freehand.__path__.insert(0, str(Path(sys.argv[1]).resolve()))
-runpy.run_path(sys.argv[2])
-END
-if ! cmp -s "$tmp/tui.py" tui.py; then
-    mv "$tmp/tui.py" tui.py
-    echo "已应用本地补丁，请重启 FreeHand。"
-fi
-echo "输出选区、推理等级快捷键、输入框自动复制、滚动条和图片预览测试通过。"
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+
+def update():
+    if len(sys.argv) != 1:
+        sys.exit("Usage: freehand-update")
+    root = Path.home() / ".local/share/freehand-personal"
+    root.mkdir(parents=True, exist_ok=True)
+    os.chdir(root)
+    with open("update.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("已有 freehand-update 正在运行。")
+        if not Path("repo").exists():
+            run("git", "clone", "--single-branch", "--branch", "personal", FORK, "repo")
+        os.chdir("repo")
+        if not Path(".git").is_dir() or git("branch", "--show-current") != "personal" or git("status", "--porcelain"):
+            sys.exit(f"更新目录有改动或分支不正确，已停止：{Path.cwd()}")
+        run("git", "fetch", "--no-tags", FORK, "personal")
+        base = git("rev-parse", "FETCH_HEAD")
+        if git("merge-base", "HEAD", base) != git("rev-parse", "HEAD"):
+            sys.exit("本地 personal 有未推送的提交，已停止。")
+        run("git", "merge", "--ff-only", base)
+        run("git", "fetch", "--no-tags", UPSTREAM, "main")
+        upstream = git("rev-parse", "FETCH_HEAD")
+        try:
+            run("git", "merge", "--no-ff", "--no-commit", upstream)
+            run("uv", "sync", "--locked", "--python", "3.12", "--extra", "dev", "--no-editable",
+                "--reinstall-package", "freehand-ai")
+            run(".venv/bin/freehand", "--version")
+            for name in ("selection", "check", "input_copy", "scrollbar", "previews"):
+                run(".venv/bin/python", "-IB", f"scripts/freehand-update/{name}.py")
+            if Path(".git/MERGE_HEAD").exists():
+                run("git", "-c", "user.email=727863+AlanGuo@users.noreply.github.com", "commit", "-m",
+                    f"Merge microsoft/FreeHand main at {upstream[:12]} into personal")
+        finally:
+            if Path(".git/MERGE_HEAD").exists():
+                run("git", "merge", "--abort")
+        head = git("rev-parse", "HEAD")
+        if head != base:
+            run("git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+                "push", FORK, "HEAD:refs/heads/personal")
+        run("uv", "export", "--locked", "--no-emit-project", "--no-hashes", "--output-file",
+            "../constraints.txt", "--quiet")
+        run("uv", "tool", "install", "--force", "--python", "3.12", "--reinstall-package", "freehand-ai",
+            "--constraints", "../constraints.txt", ".")
+        print(f"FreeHand personal {head[:12]} 已安装，五项自检通过。请重启 FreeHand。")
+
+
+if __name__ == "__main__":
+    try:
+        update()
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"更新停止，命令失败：{error.cmd[0]} {error.cmd[1]}")

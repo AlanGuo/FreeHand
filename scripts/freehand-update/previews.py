@@ -13,8 +13,6 @@ from prompt_toolkit.output.vt100 import Vt100_Output
 
 from freehand import tui
 
-if not hasattr(tui, "ImagePreviews"):
-    raise SystemExit(10)
 
 png = BytesIO()
 Image.new("RGB", (200, 100), "red").save(png, "PNG")

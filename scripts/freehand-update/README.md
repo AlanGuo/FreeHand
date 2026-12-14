@@ -1,23 +1,25 @@
-# Personal FreeHand CLI
+# FreeHand personal CLI
 
 The personal branch includes wide-character mouse selection, Shift+Up/Down reasoning effort controls,
-copy on mouse release in the message input, a muted scrollback bar, and inline previews of draft images.
+copy on mouse release in the message input, a muted scrollback bar, and image previews with Ctrl+V.
 
-Paste an image with Ctrl+V or drop an image file. In full-screen mode, Ghostty, Rex and Orca
-(with Inline Images enabled and ORCA_IMAGE_PROTOCOL=kitty) use Kitty graphics. Other terminals
-use colored text cells. The preview row shows up to eight thumbnails as space allows. Removing
-an image token removes its preview. The updater installs Pillow in the tool environment if missing.
+## Install on macOS
 
-For a stock `uv tool install freehand-ai` installation, run these commands from the repository root
-to restore the local updater. The patches were tested with FreeHand 0.1.5.
+Use Git, Python 3, uv and GitHub CLI authenticated for AlanGuo/FreeHand. From a personal checkout run
 
 ```sh
-cd scripts/freehand-update
-install -d "$HOME/.local/bin" "$HOME/.local/share/freehand-update"
-install -m 644 *.patch *.py "$HOME/.local/share/freehand-update/"
-install -m 755 freehand-update "$HOME/.local/bin/"
-"$HOME/.local/bin/freehand-update" --repair
+scripts/freehand-update/freehand-update
+ln -sfn "$HOME/.local/share/freehand-personal/repo/scripts/freehand-update/freehand-update" "$HOME/.local/bin/freehand-update"
 ```
 
-Restart FreeHand after applying changes. Run `freehand-update` to upgrade the uv tool and recheck the patches.
-If a patch fails, the updater leaves the upgraded package in place without applying the staged changes.
+## Update
+
+Run `freehand-update` and restart FreeHand. It fetches the Fork's personal branch and Microsoft's main,
+then tests the merge in a separate environment with Python 3.12 and the locked dependencies.
+It pushes a tested merge only to AlanGuo/FreeHand personal, then installs a non-editable uv tool from that checkout.
+A conflict or failed check aborts the merge before the push and installation.
+If installation fails after a push, fix the reported problem and rerun the command.
+
+Keep `~/.local/share/freehand-personal/repo` clean. Make custom changes or resolve conflicts in a separate
+checkout, push to personal, then run the updater. The updater never pushes a private development branch.
+Use this command for updates so the upstream merge and personal checks run.
