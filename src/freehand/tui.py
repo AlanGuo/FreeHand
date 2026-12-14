@@ -800,7 +800,7 @@ class ImagePreviews:
             or os.getenv("TERM") in ("xterm-ghostty", "xterm-rex", "xterm-kitty"))
         self.tiles: dict[int, tuple[bytes, Any]] = {}
         self.fragments: Fragments = []
-        self.window = Window(FormattedTextControl(lambda: self.fragments), height=3)
+        self.window = Window(FormattedTextControl(lambda: self.fragments), height=4)  # One blank row below images.
         self.placed: list[int] = []
         self.frame: Any = None
 

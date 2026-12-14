@@ -1,5 +1,5 @@
 diff --git a/src/freehand/tui.py b/src/freehand/tui.py
-index 909723e..aec7c1e 100644
+index 909723e..aea3bdd 100644
 --- a/src/freehand/tui.py
 +++ b/src/freehand/tui.py
 @@ -789,6 +789,111 @@ class InputBuffer(Buffer):
@@ -17,7 +17,7 @@ index 909723e..aec7c1e 100644
 +            or os.getenv("TERM") in ("xterm-ghostty", "xterm-rex", "xterm-kitty"))
 +        self.tiles: dict[int, tuple[bytes, Any]] = {}
 +        self.fragments: Fragments = []
-+        self.window = Window(FormattedTextControl(lambda: self.fragments), height=3)
++        self.window = Window(FormattedTextControl(lambda: self.fragments), height=4)  # One blank row below images.
 +        self.placed: list[int] = []
 +        self.frame: Any = None
 +
