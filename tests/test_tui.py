@@ -47,8 +47,18 @@ def test_pasted_text_and_images_become_placeholders_that_expand_when_sent(tmp_pa
     assert labels[0].startswith("[Image #1] shot.png")
 
 
-def test_clipboard_image_on_macos(monkeypatch):
+def test_clipboard_image_on_macos(monkeypatch, tmp_path):
+    from PIL import Image
+
+    path = tmp_path / "图片 #1 50%.png"
+    Image.new("RGB", (120, 80), "red").save(path)
+    original = path.read_bytes()
+    file_url = path.as_uri()
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput())
+
     def fake_run(args, **kw):
+        if "public.file-url" in args[-1]:
+            return subprocess.CompletedProcess(args, 0, file_url.encode() + b"\n", b"")
         if args[0] == "osascript" and "PNGf" in args[2]:
             path = re.search(r'POSIX file "(.*?)"', args[2]).group(1)
             open(path, "wb").write(PNG)
@@ -56,6 +66,15 @@ def test_clipboard_image_on_macos(monkeypatch):
 
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(subprocess, "run", fake_run)
+    token = app.paste_image()
+    assert app.images[1][1] == original
+    assert app.compose(token)[1] == [("clipboard", original)]
+    file_url = path.as_uri().replace("file:///", "file://remote/")
+    assert inputs.clipboard_image() is None
+    file_url = path.as_uri()
+    path.unlink()
+    assert inputs.clipboard_image() is None  # No fallback to the Finder icon.
+    file_url = ""
     assert inputs.clipboard_image() == PNG
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 0, b"", b""))
     assert inputs.clipboard_image() is None

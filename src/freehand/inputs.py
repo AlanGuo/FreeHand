@@ -10,6 +10,7 @@ import tempfile
 import time
 from pathlib import Path, PureWindowsPath
 from typing import Any, Iterable
+from urllib.parse import unquote, urlsplit
 
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.history import FileHistory
@@ -207,10 +208,25 @@ def find_images(text: str, cwd: Path, max_bytes: int = attachments.OUTPUT_MAX, *
 
 
 def clipboard_image() -> bytes | None:
-    """The image on the clipboard as PNG bytes, or None. macOS reads it with osascript (PNG, or TIFF converted with
-    sips); Linux with wl-paste on Wayland or xclip on X11."""
+    """Read an image file copied in Finder or image data copied directly to the clipboard."""
     try:
         if sys.platform == "darwin":
+            # Finder also advertises PNG/TIFF data for the file icon.
+            script = ('ObjC.import("AppKit"); '
+                      'ObjC.unwrap($.NSPasteboard.generalPasteboard.stringForType("public.file-url")) || ""')
+            result = subprocess.run(["osascript", "-l", "JavaScript", "-e", script],
+                                    capture_output=True, timeout=5, check=True)
+            if url := result.stdout.strip():
+                try:
+                    file = urlsplit(url.decode())
+                    path = Path(unquote(file.path, errors="strict"))
+                except ValueError:
+                    return None
+                if file.scheme != "file" or file.netloc not in ("", "localhost") or not path.is_absolute():
+                    return None
+                if path.suffix.lower() not in (".png", ".jpg", ".jpeg", ".gif", ".webp") or not path.is_file():
+                    return None
+                return attachments.read(path)
             with tempfile.TemporaryDirectory() as tmp:
                 for cls, name in (("PNGf", "clip.png"), ("TIFF", "clip.tiff")):
                     path = os.path.join(tmp, name)
