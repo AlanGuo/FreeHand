@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 import subprocess
 import sys
 
+import pytest
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from rich.console import Console
@@ -73,11 +75,36 @@ def test_clipboard_image_on_macos(monkeypatch, tmp_path):
     assert inputs.clipboard_image() is None
     file_url = path.as_uri()
     path.unlink()
-    assert inputs.clipboard_image() is None  # No fallback to the Finder icon.
+    flashes = []
+    monkeypatch.setattr(app, "flash", flashes.append)
+    assert app.paste_image() is None and "Cannot locate" in flashes[-1]
+    assert len(app.images) == 1  # No fallback to the Finder icon.
     file_url = ""
     assert inputs.clipboard_image() == PNG
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 0, b"", b""))
     assert inputs.clipboard_image() is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS file reference URLs")
+def test_finder_file_reference(tmp_path, monkeypatch):
+    path = tmp_path / "截图 #1.png"
+    path.write_bytes(PNG)
+    run = subprocess.run
+
+    def private_clipboard(args, **kwargs):
+        assert "$.NSPasteboard.generalPasteboard" in args[-1]
+        script = args[-1].replace("$.NSPasteboard.generalPasteboard", "board")
+        setup = f"""
+            ObjC.import("AppKit")
+            const board = $.NSPasteboard.pasteboardWithUniqueName
+            board.clearContents
+            const ref = $.NSURL.fileURLWithPath({json.dumps(str(path))}).fileReferenceURL
+            board.writeObjects($.NSArray.arrayWithObject(ref))
+        """
+        return run([*args[:-1], setup + "try {" + script + "} finally { board.releaseGlobally }"], **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", private_clipboard)
+    assert inputs.clipboard_image() == PNG
 
 
 def test_replies_have_no_padding_around_them():

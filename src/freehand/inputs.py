@@ -211,9 +211,13 @@ def clipboard_image() -> bytes | None:
     """Read an image file copied in Finder or image data copied directly to the clipboard."""
     try:
         if sys.platform == "darwin":
-            # Finder also advertises PNG/TIFF data for the file icon.
-            script = ('ObjC.import("AppKit"); '
-                      'ObjC.unwrap($.NSPasteboard.generalPasteboard.stringForType("public.file-url")) || ""')
+            # Resolve Finder's file ID before checking the extension. Its PNG/TIFF may be just the icon.
+            script = """
+                ObjC.import("AppKit")
+                const raw = ObjC.unwrap($.NSPasteboard.generalPasteboard.stringForType("public.file-url")) || ""
+                const url = raw && $.NSURL.URLWithString(raw)
+                url && url.isFileReferenceURL ? (ObjC.unwrap(url.filePathURL.absoluteString) || raw) : raw
+            """
             result = subprocess.run(["osascript", "-l", "JavaScript", "-e", script],
                                     capture_output=True, timeout=5, check=True)
             if url := result.stdout.strip():
@@ -224,9 +228,14 @@ def clipboard_image() -> bytes | None:
                     return None
                 if file.scheme != "file" or file.netloc not in ("", "localhost") or not path.is_absolute():
                     return None
-                if path.suffix.lower() not in (".png", ".jpg", ".jpeg", ".gif", ".webp") or not path.is_file():
-                    return None
-                return attachments.read(path)
+                if not path.is_file():
+                    raise ValueError("Cannot locate the copied file. Try dragging it here.")
+                if path.suffix.lower() not in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
+                    raise ValueError("Unsupported file. Paste a PNG, JPEG, GIF or WebP.")
+                try:
+                    return attachments.read(path)
+                except OSError as exc:
+                    raise ValueError("Cannot read the copied file. Check file access.") from exc
             with tempfile.TemporaryDirectory() as tmp:
                 for cls, name in (("PNGf", "clip.png"), ("TIFF", "clip.tiff")):
                     path = os.path.join(tmp, name)
@@ -252,8 +261,8 @@ def clipboard_image() -> bytes | None:
             if "image/png" in targets.split():
                 return subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png", "-o"], capture_output=True,
                                       timeout=5).stdout or None
-    except (OSError, subprocess.SubprocessError):
-        return None
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError("Cannot read the clipboard. Try dragging the image here.") from exc
     return None
 
 
