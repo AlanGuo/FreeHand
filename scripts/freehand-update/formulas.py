@@ -42,3 +42,34 @@ first = next(i for i in range(len(log.lines)) if "①" in log.plain(i))
 log.press(first, 0)
 log.drag(first + 2, 59)
 assert log.selected() == expected, repr(log.selected())
+
+# A pasted formula can have Markdown escapes, blank lines and no TeX delimiters.
+
+def streamed(source):
+    out = StringIO()
+    stream = ui.Renderer(Console(file=out, width=100, force_terminal=False))
+    for i in range(0, len(source), 4):
+        stream.write(source[i:i + 4], "text")
+    stream.close_line()
+    lines = out.getvalue().strip().splitlines()
+    return "\n".join(line.removeprefix("├─ ").removeprefix(" │  ").rstrip() for line in lines)
+
+
+left = r"[ Realized\_{filtered}"
+right = r"Mean(R\_{5D}\mid P1\cap MA) ]"
+for separator in ("\\\n", "\n"):
+    shown = streamed(separator.join([
+        "因为上一轮的计算逻辑是：", "", left, "", right, "", "被过滤掉的61个日期，直接不参与平均收益计算。",
+    ]))
+    assert "Realized_filtered\nMean(R_5D ∣ P1 ∩ MA)" in shown, shown
+    assert "\\" not in shown and "=" not in shown and "61个日期" in shown
+
+equation = "[ Realized_{filtered}\n\n=\n\nMean(R_{5D}\\mid P1\\cap MA) ]"
+assert streamed(equation) == render(equation) == "Realized_filtered = Mean(R_5D ∣ P1 ∩ MA)"
+assert render(r"\[R_{5D}\mid P1\cap MA\]") == "R_5D ∣ P1 ∩ MA"
+assert render(r"$\alpha + \unknown{x} \geq x^2$") == r"α + \unknown{x} ≥ x²"
+assert render("[普通文字]") == "[普通文字]"
+assert render("[x](https://example.com)") == "x (https://example.com)"
+assert render("~~~text\n[ x_{1} \\mid y ]\n~~~") == r"[ x_{1} \mid y ]"
+assert render(r"[$x_{1}$]") == "[x₁]"
+assert render(r"$$\unknown{x}$$") == r"$$\unknown{x}$$"

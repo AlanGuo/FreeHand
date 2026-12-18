@@ -364,11 +364,11 @@ class Md(Markdown):
     def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
         # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
         text = clean(text)
-        if any(mark in text for mark in ("$", r"\[", r"\(", r"\begin{")):
-            from freehand.formulas import markdown
+        if any(mark in text for mark in ("$", "[", r"\(", r"\begin{")):
+            from freehand.formulas import markdown, normalize_displays
             super().__init__("", code_theme=code_theme, hyperlinks=False)
             self.markup = text
-            self.parsed = markdown.parse(text)
+            self.parsed = markdown.parse(normalize_displays(text))
         else:
             super().__init__(text, code_theme=code_theme, hyperlinks=False)
 
@@ -816,7 +816,11 @@ class Renderer:
         elif self.fence:
             self.md.append(line)
         elif not stripped:
-            self.flush_md()
+            from freehand.formulas import pending_display
+            if pending_display(self.md):
+                self.md.append("")
+            else:
+                self.flush_md()
         else:
             self.md.append(line)
 
