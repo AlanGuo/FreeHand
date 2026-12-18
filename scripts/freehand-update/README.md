@@ -1,7 +1,10 @@
 # FreeHand personal CLI
 
 The personal branch includes wide-character mouse selection, Shift+Up/Down reasoning effort controls,
-copy on mouse release in the message input, a muted scrollback bar, and image previews with Ctrl+V.
+copy on mouse release in the message input, a muted scrollback bar, image previews with Ctrl+V, and
+selectable Unicode math in CLI replies. Use `$...$` or `\(...\)` for inline math and `$$...$$` or `\[...\]` for
+display math. Common symbols, fractions, roots, scripts and aligned rows are supported.
+Unknown commands keep the original formula. Code spans and fenced blocks stay literal.
 
 ## Install on macOS
 

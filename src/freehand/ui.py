@@ -363,7 +363,14 @@ class Md(Markdown):
 
     def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
         # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
-        super().__init__(clean(text), code_theme=code_theme, hyperlinks=False)
+        text = clean(text)
+        if any(mark in text for mark in ("$", r"\[", r"\(", r"\begin{")):
+            from freehand.formulas import markdown
+            super().__init__("", code_theme=code_theme, hyperlinks=False)
+            self.markup = text
+            self.parsed = markdown.parse(text)
+        else:
+            super().__init__(text, code_theme=code_theme, hyperlinks=False)
 
 
 class Deferred:
