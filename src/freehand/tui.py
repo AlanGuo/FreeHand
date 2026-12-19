@@ -30,6 +30,7 @@ from prompt_toolkit.key_binding.bindings.vi import TextObjectType, create_operat
 from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, VSplit, Window
+from prompt_toolkit.layout.containers import WindowAlign
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl, UIContent, UIControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
@@ -919,7 +920,6 @@ class InputArea:
         self.last_ctrl_c = 0.0
         self.last_esc = 0.0
         self.slam: meter.Slam | None = None
-        self.planning = Condition(lambda: getattr(self.host, "plan_mode", False))
         self.bar_origin = (0, 12)                          # where the footer's bar is: (column, cells)
         self.bar_kind = "wide"                             # meter.KINDS
         self.log = log
@@ -1483,8 +1483,8 @@ class InputArea:
                                                 wrap_lines=False),
                                          Window(height=1)]), filter=busy & ~staging),
             ConditionalContainer(Window(FormattedTextControl(self._stage), height=meter.STAGE_ROWS), filter=staging),
-            Window(FormattedTextControl(self._plan_label), char="─", height=1, style=rule, wrap_lines=False),
-            ConditionalContainer(Window(height=1), filter=self.planning),
+            Window(FormattedTextControl(self._plan_label), char="─", height=1, style=rule,
+                   align=WindowAlign.RIGHT, wrap_lines=False),
             ConditionalContainer(self.previews.window, ~finding & Condition(lambda: bool(self.previews.fragments))),
             ConditionalContainer(self.input_window, filter=~finding),
             ConditionalContainer(self.find_window, filter=finding),
@@ -1499,9 +1499,9 @@ class InputArea:
 
     def _plan_label(self) -> Fragments:
         # Menus replace the footer, but the divider above the draft stays visible.
-        if not self.planning():
+        if not getattr(self.host, "plan_mode", False):
             return []
-        return [("", "── "), ("class:accent.bold", "Plan"), ("", " ")]
+        return [("", " "), ("class:accent.bold", "Plan"), ("", " ──")]
 
     def _width(self) -> int:
         try:
@@ -1547,7 +1547,7 @@ class InputArea:
                     key, what = SHORTCUTS[i]
                     line += [("class:key", "  " + pad(key, key_w)), ("class:dim", pad(what, what_w))]
             lines.append(line)
-        available = max(2, _rows(self.app) - 5 - self.planning() - (2 if self.host.busy else 0))
+        available = max(2, _rows(self.app) - 5 - (2 if self.host.busy else 0))
         paged = len(lines) > available
         count = available - 1 if paged else available
         pages = max(1, (len(lines) + count - 1) // count)

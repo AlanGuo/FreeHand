@@ -152,8 +152,7 @@ def test_plan_divider_survives_footer_replacement(tmp_path, monkeypatch):
             rows = area.app.run()
             at = next(i for i, row in enumerate(rows) if row.startswith("› "))
             if host.plan_mode:
-                assert rows[at - 2] == "── Plan " + "─" * 28
-                assert not rows[at - 1].strip()
+                assert rows[at - 1] == "─" * 28 + " Plan ──"
             else:
                 assert rows[at - 1] == "─" * 36
             if state != "empty":  # The placeholder may wrap.
