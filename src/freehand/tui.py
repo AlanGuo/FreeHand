@@ -108,6 +108,7 @@ class Host(Protocol):
 
     def set_config(self, key: str, value: Any) -> None: ...
     busy: bool
+    plan_mode: bool
     palette: dict[str, str]
 
     def activity(self) -> Fragments: ...
@@ -1481,7 +1482,7 @@ class InputArea:
                                                 wrap_lines=False),
                                          Window(height=1)]), filter=busy & ~staging),
             ConditionalContainer(Window(FormattedTextControl(self._stage), height=meter.STAGE_ROWS), filter=staging),
-            Window(char="─", height=1, style=rule),
+            Window(FormattedTextControl(self._plan_label), char="─", height=1, style=rule, wrap_lines=False),
             ConditionalContainer(self.previews.window, ~finding & Condition(lambda: bool(self.previews.fragments))),
             ConditionalContainer(self.input_window, filter=~finding),
             ConditionalContainer(self.find_window, filter=finding),
@@ -1493,6 +1494,12 @@ class InputArea:
             ConditionalContainer(Window(FormattedTextControl(self._footer), height=1),
                                  filter=Condition(lambda: not self.menu_visible() and not self.help)),
         ])
+
+    def _plan_label(self) -> Fragments:
+        # Menus replace the footer, but the divider above the draft stays visible.
+        if not getattr(self.host, "plan_mode", False):
+            return []
+        return [("", "── "), ("class:accent.bold", "Plan"), ("", " ")]
 
     def _width(self) -> int:
         try:

@@ -38,7 +38,8 @@ echo cached > ../../cache
             area = app.make_prompt()
             pipe.send_text("\x1b[Z\r")
             assert area.read("draft") == "draft"
-            assert app.footer_parts()[0].startswith("Plan · ")
+            assert ("class:accent.bold", "Plan") in area._plan_label()
+            assert not app.footer_parts()[0].startswith("Plan · ")
             app.busy = True
             app.toggle_plan()
             assert app.plan_mode
@@ -120,3 +121,34 @@ def test_chat_does_not_unlock_plan(tmp_path, monkeypatch):
         assert "<proposed_plan>" not in srv.requests[3]["instructions"]
     finally:
         srv.close()
+
+
+def test_plan_divider_survives_footer_replacement(tmp_path, monkeypatch):
+    from prompt_toolkit.data_structures import Size
+
+    output = DummyOutput()
+    monkeypatch.setattr(output, "get_size", lambda: Size(rows=32, columns=36))
+    with create_pipe_input() as pipe:
+        host = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_input=pipe, pt_output=output)
+        area = host.make_prompt()
+
+        def capture(app):
+            if not app.is_done:
+                screen = app.renderer.last_rendered_screen
+                rows = ["".join(screen.data_buffer[y][x].char for x in range(36)) for y in range(screen.height)]
+                app.exit(result=rows)
+
+        area.app.after_render += capture
+        for state in ("flash", "menu", "help", "busy", "off"):
+            host.plan_mode = state != "off"
+            host.busy = state == "busy"
+            area.buffer.text = "/pl" if state == "menu" else "draft"
+            area.buffer.cursor_position = len(area.buffer.text)
+            area._text_changed()
+            area.help = state == "help"
+            area.flash_until = 0
+            if state == "flash":
+                area.flash("Copied 15 characters")
+            rows = area.app.run()
+            at = next(i for i, row in enumerate(rows) if row.startswith("› "))
+            assert rows[at - 1] == ("── Plan " + "─" * 28 if host.plan_mode else "─" * 36)

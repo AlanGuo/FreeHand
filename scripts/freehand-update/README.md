@@ -9,7 +9,7 @@ Unknown commands stay visible. Code spans and fenced blocks stay literal.
 
 ## Plan mode (macOS CLI)
 
-Use Shift+Tab or `/plan` between turns to toggle Plan. The footer shows Plan while active.
+Use Shift+Tab or `/plan` between turns to toggle Plan. The divider above the input shows Plan while active.
 A completed `<proposed_plan>` appears as a Markdown card. There is no approval menu. Chat messages never
 unlock writes. Switch back manually and send a message to implement the plan. Restarting the CLI resets the mode.
 The model gets a short planning instruction. macOS sandbox-exec denies writes by its Bash commands and their

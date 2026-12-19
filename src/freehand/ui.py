@@ -1539,8 +1539,6 @@ class Interactive:
 
     def footer_parts(self) -> tuple[str, float | None, str]:
         head, tail = footer_parts(self.agent)
-        if self.plan_mode:
-            head = "Plan · " + head
         return head, self.context_level(), tail
 
     def toggle_plan(self) -> str:
