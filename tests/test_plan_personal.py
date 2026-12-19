@@ -38,8 +38,8 @@ echo cached > ../../cache
             area = app.make_prompt()
             pipe.send_text("\x1b[Z\r")
             assert area.read("draft") == "draft"
-            assert ("class:accent.bold", "Plan") in area._plan_label()
-            assert not app.footer_parts()[0].startswith("Plan · ")
+            assert ("class:accent.bold", "Plan") in area._footer()
+            assert (app.footer_parts()[0] + " · Plan") in "".join(t for _, t in area._footer())
             app.busy = True
             app.toggle_plan()
             assert app.plan_mode
@@ -123,7 +123,7 @@ def test_chat_does_not_unlock_plan(tmp_path, monkeypatch):
         srv.close()
 
 
-def test_plan_divider_survives_footer_replacement(tmp_path, monkeypatch):
+def test_plan_footer_survives_menus_and_flashes(tmp_path, monkeypatch):
     from prompt_toolkit.data_structures import Size
 
     output = DummyOutput()
@@ -151,9 +151,10 @@ def test_plan_divider_survives_footer_replacement(tmp_path, monkeypatch):
                 area.flash("Copied 15 characters")
             rows = area.app.run()
             at = next(i for i, row in enumerate(rows) if row.startswith("› "))
-            if host.plan_mode:
-                assert rows[at - 1] == "─" * 28 + " Plan ──"
-            else:
-                assert rows[at - 1] == "─" * 36
+            assert rows[at - 1] == "─" * 36
+            footer = [line for line in rows if line.strip()][-1]
+            assert ("Plan" in footer) == host.plan_mode
+            if state == "flash":
+                assert "Copied 15 characters" in footer
             if state != "empty":  # The placeholder may wrap.
                 assert rows[at + 1] == "─" * 36

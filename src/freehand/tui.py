@@ -30,7 +30,6 @@ from prompt_toolkit.key_binding.bindings.vi import TextObjectType, create_operat
 from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, VSplit, Window
-from prompt_toolkit.layout.containers import WindowAlign
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl, UIContent, UIControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
@@ -1483,8 +1482,7 @@ class InputArea:
                                                 wrap_lines=False),
                                          Window(height=1)]), filter=busy & ~staging),
             ConditionalContainer(Window(FormattedTextControl(self._stage), height=meter.STAGE_ROWS), filter=staging),
-            Window(FormattedTextControl(self._plan_label), char="─", height=1, style=rule,
-                   align=WindowAlign.RIGHT, wrap_lines=False),
+            Window(char="─", height=1, style=rule),
             ConditionalContainer(self.previews.window, ~finding & Condition(lambda: bool(self.previews.fragments))),
             ConditionalContainer(self.input_window, filter=~finding),
             ConditionalContainer(self.find_window, filter=finding),
@@ -1493,15 +1491,12 @@ class InputArea:
                                  filter=Condition(self.menu_visible)),
             ConditionalContainer(Window(FormattedTextControl(self._help), dont_extend_height=True),
                                  filter=Condition(lambda: self.help and not self.menu_visible())),
-            ConditionalContainer(Window(FormattedTextControl(self._footer), height=1),
-                                 filter=Condition(lambda: not self.menu_visible() and not self.help)),
+            ConditionalContainer(Window(FormattedTextControl(self._footer), height=1, wrap_lines=False),
+                                 filter=Condition(lambda: self._planning() or not (self.menu_visible() or self.help))),
         ])
 
-    def _plan_label(self) -> Fragments:
-        # Menus replace the footer, but the divider above the draft stays visible.
-        if not getattr(self.host, "plan_mode", False):
-            return []
-        return [("", " "), ("class:accent.bold", "Plan"), ("", " ──")]
+    def _planning(self) -> bool:
+        return getattr(self.host, "plan_mode", False)
 
     def _width(self) -> int:
         try:
@@ -1547,7 +1542,7 @@ class InputArea:
                     key, what = SHORTCUTS[i]
                     line += [("class:key", "  " + pad(key, key_w)), ("class:dim", pad(what, what_w))]
             lines.append(line)
-        available = max(2, _rows(self.app) - 5 - (2 if self.host.busy else 0))
+        available = max(2, _rows(self.app) - 5 - self._planning() - (2 if self.host.busy else 0))
         paged = len(lines) > available
         count = available - 1 if paged else available
         pages = max(1, (len(lines) + count - 1) // count)
@@ -1583,6 +1578,8 @@ class InputArea:
         slam plays the bar is up on the stage, so its place here stays empty."""
         width = self._width()
         model, level, tail = self.host.footer_parts()
+        plan: Fragments = [("class:accent.bold", "Plan")] if self._planning() else []
+        heading = [("class:dim", "  " + model + (" · " if plan else ""))] + plan
         flash = time.time() < self.flash_until
         hint: Fragments = [("class:flash", self.flash_text)] if flash and not self.finding else self._hints()
         flash = flash or bool(self.finding)                 # the search's count is never given up either
@@ -1601,7 +1598,7 @@ class InputArea:
             for text in (cost if with_cost else []) + (box if with_box else []):
                 right.append(("class:dim", ("   " if right else "") + text))
             right.append(("", "  "))
-            left: Fragments = [("class:dim", "  " + model)] + ([("", "   ")] + hint if with_hint else [])
+            left: Fragments = heading + ([("", "   ")] + hint if with_hint else [])
             return left, right, n, label
 
         for bar, with_cost, with_hint, with_box in ((True, True, True, True), (False, True, True, True),
@@ -1614,8 +1611,17 @@ class InputArea:
                 over = 0
             if over <= 0:
                 break
-        else:                                                   # narrower still: what was just said, or the model
-            left, right = ([("", "  ")] + hint if flash else [("class:dim", "  " + fit(model, max(width - 4, 1)))]), []
+        else:                                                   # narrower still: never hide the read-only indicator
+            if plan:
+                right = []
+                left = [("", "  " if width >= 6 else "")] + plan
+                if not flash and width >= 14:
+                    left = [("class:dim", "  " + fit(model, width - 9) + " · ")] + plan
+                elif flash and hint and width > 8:
+                    left += [("", "  "), (hint[0][0], fit("".join(t for _, t in hint), width - 8))]
+            else:
+                left = [("", "  ")] + hint if flash else [("class:dim", "  " + fit(model, max(width - 4, 1)))]
+                right = []
         self.bar_origin = (max(0, width - size(right)) + get_cwidth(label), n or 12)
         return left + [("", " " * max(0, width - size(left) - size(right)))] + right
 

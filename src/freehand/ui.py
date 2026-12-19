@@ -1547,7 +1547,7 @@ class Interactive:
         if not self.plan_mode and (sys.platform != "darwin" or not os.access(SANDBOX, os.X_OK)):
             return "Plan unavailable: macOS sandbox-exec required"
         self.plan_mode = not self.plan_mode
-        return "Plan · project read-only for model commands" if self.plan_mode else "Agent · Plan mode off"
+        return "Project read-only for model commands" if self.plan_mode else "Agent · Plan mode off"
 
     def interrupt(self) -> None:
         if self.busy:

@@ -32,6 +32,11 @@ with create_pipe_input() as pipe, patch.object(session, "model_efforts", return_
     test("B", "medium")
     assert host.set_config.call_count == 4
     print("Shift Up/Down OK")
+    host.plan_mode = True
+    assert "test · Plan" in "".join(text for _, text in area._footer())
+    area.flash("Copied 15 characters")
+    with patch.object(area, "_width", return_value=20):
+        assert ("class:accent.bold", "Plan") in area._footer()
 
 # Exercise the installed Bash tool against a disposable non-Git project, with no model call.
 with TemporaryDirectory() as tmp, patch.dict(os.environ, FREEHAND_HOME=str(Path(tmp) / "home")):
