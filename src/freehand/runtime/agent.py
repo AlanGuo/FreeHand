@@ -585,6 +585,10 @@ class ModelError(Exception):
 
 def image_input_error(body: str) -> bool:
     """Some gateways report image validation as an HTTP 200 stream with an unknown error code."""
+    # A generic processing failure can also be transient. Only treat an explicit input rejection as permanent.
+    if _auth.error_code(body) == "invalid_request_error" and re.fullmatch(
+            r"could not process (?:the )?image[.!]?", error_detail(body), re.I):
+        return True
     return bool(re.search(r"input_image image_url normalization error|\binvalid_image(?:_[a-z]+)?\b|"
                           r"\binvalid image\b|\bimage data\b.*\b(?:invalid|valid image|decode)\b", body, re.I))
 

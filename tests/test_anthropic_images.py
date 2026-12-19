@@ -6,18 +6,29 @@ import base64
 import copy
 import errno
 import json
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from fake_providers import FakeAnthropic, text, thinking, tool_use
 from fakes import load_runtime, make_session, meta, transcript
 from freehand.runtime import providers
 
 
-PNG = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0u0AAAAASUVORK5CYII=")
+def sample_image(fmt):
+    buf = BytesIO()
+    Image.new("RGB", (4, 4), "red").save(buf, format=fmt)
+    return buf.getvalue()
+
+
+PNG = sample_image("PNG")
+JPEG = sample_image("JPEG")
+GIF = sample_image("GIF")
+WEBP = base64.b64decode(
+    "UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoEAAQAAUAmJaACdLoB+AADsAD+8ut//NgVzXPv9//S4P0uD9Lg/9KQAAA=")
 MISSING_SOURCE = "Failed to deserialize the JSON body into the target type: messages[1].content: missing field `source`"
 
 
@@ -46,9 +57,8 @@ def params(items, workdir):
 
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("data,mime", [
-    (PNG, "image/png"), (b"\xff\xd8\xff\xe0test", "image/jpeg"),
-    (b"GIF87atest", "image/gif"), (b"GIF89atest", "image/gif"),
-    (b"RIFF\x00\x00\x00\x00WEBPtest", "image/webp"),
+    (PNG, "image/png"), (JPEG, "image/jpeg"), (WEBP, "image/webp"),
+    (b"GIF87a" + GIF[6:], "image/gif"), (b"GIF89a" + GIF[6:], "image/gif"),
 ])
 @pytest.mark.parametrize("relative", [False, True])
 def test_path_images_are_sniffed_and_materialized_without_editing_items(tmp_path, nested, data, mime, relative):
