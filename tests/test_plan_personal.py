@@ -139,10 +139,10 @@ def test_plan_divider_survives_footer_replacement(tmp_path, monkeypatch):
                 app.exit(result=rows)
 
         area.app.after_render += capture
-        for state in ("flash", "menu", "help", "busy", "off"):
+        for state in ("empty", "flash", "menu", "help", "busy", "off"):
             host.plan_mode = state != "off"
             host.busy = state == "busy"
-            area.buffer.text = "/pl" if state == "menu" else "draft"
+            area.buffer.text = {"empty": "", "menu": "/pl"}.get(state, "draft")
             area.buffer.cursor_position = len(area.buffer.text)
             area._text_changed()
             area.help = state == "help"
@@ -151,4 +151,10 @@ def test_plan_divider_survives_footer_replacement(tmp_path, monkeypatch):
                 area.flash("Copied 15 characters")
             rows = area.app.run()
             at = next(i for i, row in enumerate(rows) if row.startswith("› "))
-            assert rows[at - 1] == ("── Plan " + "─" * 28 if host.plan_mode else "─" * 36)
+            if host.plan_mode:
+                assert rows[at - 2] == "── Plan " + "─" * 28
+                assert not rows[at - 1].strip()
+            else:
+                assert rows[at - 1] == "─" * 36
+            if state != "empty":  # The placeholder may wrap.
+                assert rows[at + 1] == "─" * 36
