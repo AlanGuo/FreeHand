@@ -51,6 +51,7 @@ Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
              ("enter", "send"), ("alt+enter", "new line"), ("↑ ↓", "history"), ("ctrl+r", "search history"),
              ("ctrl+g", "edit in $EDITOR"), ("alt+p", "switch model"), ("shift+↑ ↓", "reasoning effort"),
+             ("shift+tab", "toggle Plan mode"),
              ("esc", "stop the model"), ("esc esc", "rewind, or clear"), ("ctrl+o", "command output"),
              ("ctrl+v", "paste an image"), ("pgup pgdn", "scroll"), ("ctrl+f", "search"),
              ("alt+↑ ↓", "your messages"), ("ctrl+l", "redraw"), ("ctrl+d", "quit")]
@@ -111,6 +112,7 @@ class Host(Protocol):
 
     def activity(self) -> Fragments: ...
     def footer_parts(self) -> tuple[str, float | None, str]: ...
+    def toggle_plan(self) -> str: ...
     def interrupt(self) -> None: ...
     def on_paste(self, data: str) -> str: ...
     def paste_image(self) -> str | None: ...
@@ -1287,6 +1289,10 @@ class InputArea:
             # also while the model works: looking through what was sent changes nothing it is doing
             self.left = self.buffer.text
             self.app.exit(result=HISTORY)
+
+        @kb.add(Keys.BackTab, filter=typing & ~helping & ~menu)
+        def _(event: Any) -> None:
+            self.flash(self.host.toggle_plan(), 2.0)
 
         @kb.add(Keys.ShiftUp, filter=typing & ~helping)
         @kb.add(Keys.ShiftDown, filter=typing & ~helping)

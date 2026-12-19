@@ -765,6 +765,7 @@ class Agent:
         self._last_cache_tokens = 0
         self._keepalive_off = False
         self.observer: Callable[[str, dict[str, Any]], Any] | None = None   # a display: model calls, tools, edits, logs
+        self.bash_prefix: list[str] = []
         self.pre_bash_hook: Callable[[str], str | None] | None = None
         self.post_bash_hook: Callable[[str, int, float], Any] | None = None
         self.log_to_stderr = True
@@ -1544,7 +1545,8 @@ class Agent:
         if timeout < 1 or timeout > 86400:
             return f"bash: timeout_s must be between 1 and 86400 seconds, got {timeout}; the command was not run"
         cwd = self.cfg.get("workdir") or "/app"
-        Path(cwd).mkdir(parents=True, exist_ok=True)
+        if not self.bash_prefix:
+            Path(cwd).mkdir(parents=True, exist_ok=True)
         outfile = self.out_path(k)
         env = _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))
         env["FREEHAND_SESSION"] = str(self.h)
@@ -1557,7 +1559,7 @@ class Agent:
         with open(outfile, "wb") as f:
             f.write(f"$ {cmd}\n".encode())
             f.flush()
-            argv = [shell, "-lc", cmd]
+            argv = [*self.bash_prefix, shell, "-lc", cmd]
             p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
                                  stdin=subprocess.DEVNULL, start_new_session=True, env=env)
             with self._cancel_lock:

@@ -1,9 +1,12 @@
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
-from freehand import session, tui
+from freehand import session, tui, ui
 
 cfg = {"reasoning_effort": "medium"}
 host = SimpleNamespace(busy=False, agent=SimpleNamespace(cfg=cfg), activity=lambda: [],
@@ -27,3 +30,19 @@ with create_pipe_input() as pipe, patch.object(session, "model_efforts", return_
     test("B", "medium")
     assert host.set_config.call_count == 4
     print("Shift Up/Down OK")
+
+# Exercise the installed Bash tool against a disposable non-Git project, with no model call.
+with TemporaryDirectory() as tmp, patch.dict(os.environ, FREEHAND_HOME=str(Path(tmp) / "home")):
+    project = Path(tmp).resolve() / "project"
+    project.mkdir()
+    agent = ui.Agent(session.create(project, interactive=True))
+    agent.start()
+    original = agent.prompt
+    with ui.plan_turn(agent):
+        result = agent.tool_bash({"command": "touch blocked; echo ok > ../cache"}, 1)
+        assert not (project / "blocked").exists(), result
+        assert (project.parent / "cache").read_text().strip() == "ok", result
+    assert agent.prompt == original
+    result = agent.tool_bash({"command": "touch allowed"}, 2)
+    assert (project / "allowed").exists(), result
+    print("Plan mode OK")

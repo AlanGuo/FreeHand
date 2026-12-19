@@ -7,6 +7,15 @@ display math. Common symbols, fractions, roots, scripts and aligned rows are sup
 Standalone bracketed formulas with TeX cues can span blank lines after pasting.
 Unknown commands stay visible. Code spans and fenced blocks stay literal.
 
+## Plan mode (macOS CLI)
+
+Use Shift+Tab or `/plan` between turns to toggle Plan. The footer shows Plan while active.
+Switch back and send a message to implement the plan. Restarting the CLI resets the mode.
+The model gets a short planning instruction. macOS sandbox-exec denies writes by its Bash commands and their
+children under the Git root (or current working directory outside Git). Project-local caches are read-only too.
+External paths, network services, existing processes, hooks and manual `!` commands remain outside this protection.
+If sandbox-exec is missing, Plan is unavailable. A sandbox launch failure never retries without protection.
+
 ## Install on macOS
 
 Use Git, Python 3, uv and GitHub CLI authenticated for AlanGuo/FreeHand. From a personal checkout run

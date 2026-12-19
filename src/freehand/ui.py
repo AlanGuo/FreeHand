@@ -55,6 +55,7 @@ COMMAND_GROUPS = [
         "/undo": "put the files back as they were before your last message",
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
+        "/plan": "toggle Plan mode (macOS, project read-only for model commands)",
         "/context": "open the model's editable transcript in $EDITOR",
         "/thinking": "show the model's reasoning summaries (full) or leave them out",
         "/export": "save this session as a web page (or Markdown: /export notes.md)",
@@ -1278,6 +1279,23 @@ def said_item(provider: str, text: str) -> dict[str, Any] | None:
     return None
 
 
+SANDBOX = "/usr/bin/sandbox-exec"
+PLAN_PROFILE = '(version 1)(allow default)(deny file-write* (subpath (param "PROJECT")))'
+
+
+@contextlib.contextmanager
+def plan_turn(agent: Agent):
+    """Scope both the instruction and the sandbox to this CLI turn, including follow-up tool calls."""
+    root = session.project_key(Path(agent.cfg["workdir"]))
+    prompt, prefix = agent.prompt, agent.bash_prefix
+    agent.bash_prefix = [SANDBOX, "-D", f"PROJECT={root}", "-p", PLAN_PROFILE, *prefix]
+    agent.prompt += "\n\nPlan mode: propose a plan. The project is read-only. Do not modify project files."
+    try:
+        yield
+    finally:
+        agent.prompt, agent.bash_prefix = prompt, prefix
+
+
 class Interactive:
     """The input stays at the bottom while the model works in a background thread. Enter while it works sends a
     message for its next step; Esc or Ctrl-C stops the turn; Ctrl-D quits when idle."""
@@ -1314,6 +1332,7 @@ class Interactive:
         self.pt_input, self.pt_output = pt_input, pt_output
         self.prompt: tui.InputArea | None = None
         self.worker: threading.Thread | None = None
+        self.plan_mode = False
         self.busy = False
         self.stopping = False
         self.quit_requested = False
@@ -1489,7 +1508,17 @@ class Interactive:
 
     def footer_parts(self) -> tuple[str, float | None, str]:
         head, tail = footer_parts(self.agent)
+        if self.plan_mode:
+            head = "Plan · " + head
         return head, self.context_level(), tail
+
+    def toggle_plan(self) -> str:
+        if self.busy:
+            return "Change mode after the current turn"
+        if not self.plan_mode and (sys.platform != "darwin" or not os.access(SANDBOX, os.X_OK)):
+            return "Plan unavailable: macOS sandbox-exec required"
+        self.plan_mode = not self.plan_mode
+        return "Plan · project read-only for model commands" if self.plan_mode else "Agent · Plan mode off"
 
     def interrupt(self) -> None:
         if self.busy:
@@ -1648,8 +1677,7 @@ class Interactive:
         close()
         if not resumed:
             return
-        head, tail = footer_parts(self.agent)
-        share = context_share(self.agent)
+        head, share, tail = self.footer_parts()
         self.renderer.notice(f"Resumed · {self.agent.meta['turn']} model calls so far · {head}"
                              + (f" · {share:.0%} context" if share else "") + (f" · {tail}" if tail else ""))
 
@@ -2040,7 +2068,9 @@ class Interactive:
                 self.agent.save_meta()
 
         try:
-            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
+            with plan_turn(self.agent) if self.plan_mode else contextlib.nullcontext():
+                status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False,
+                                                    on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self.agent.tools_gate = None
             self._said = ""
@@ -2398,6 +2428,8 @@ class Interactive:
         used = m["last_context_tokens"]
         cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
         grid.add_row("Model", f"{cfg['model']} · {cfg.get('reasoning_effort')} · {cfg.get('provider') or 'openai-responses'}")
+        if self.plan_mode:
+            grid.add_row("Mode", "Plan · project read-only for model commands")
         grid.add_row("Account", plan_text(self.agent))
         grid.add_row("Credentials", " · ".join(self.credentials()) or Text("none: /login", style="warn"))
         grid.add_row("Context", f"{used:,} tokens" + (f" of {window:,} ({100 * used / window:.0f}%)" if window else ""))
@@ -2417,7 +2449,9 @@ class Interactive:
         arg = arg.strip()
         if cmd == "/quit":
             return "quit"
-        if cmd == "/undo":
+        if cmd == "/plan":
+            self.say("Use /plan without arguments to toggle Plan mode." if arg else self.toggle_plan())
+        elif cmd == "/undo":
             self.undo()
         elif cmd == "/help":
             self.help()
