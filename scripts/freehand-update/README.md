@@ -1,5 +1,7 @@
 # FreeHand personal CLI
 
+[个人版功能、版本兼容性与维护记录（中文）](../../PERSONAL.md)
+
 The personal branch includes wide-character mouse selection, Shift+Up/Down reasoning effort controls,
 copy on mouse release in the message input, a muted scrollback bar, image previews with Ctrl+V, and
 selectable Unicode math in CLI replies. Use `$...$` or `\(...\)` for inline math and `$$...$$` or `\[...\]` for

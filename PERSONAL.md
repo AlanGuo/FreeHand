@@ -1,0 +1,116 @@
+# FreeHand 个人版维护记录
+
+适用于 [AlanGuo/FreeHand 的 personal 分支](https://github.com/AlanGuo/FreeHand/tree/personal) 和 macOS 交互式 CLI。
+个人版保留默认模式的模型指令和工具。只有手动开启 Plan 时，才添加规划指令和项目只读限制。
+
+**最近验证的安装版本为 Freehand v0.1.6 · personal v8（`0e7ab3a`）。**
+已包含[官方 v0.1.6](https://github.com/microsoft/FreeHand/releases/tag/v0.1.6) 的发布提交 `e4bfb39`。
+启动横幅显示实际安装的个人版号。`freehand --version` 只显示上游版本。
+
+## 功能与验证入口
+
+| 功能 | 用法和预期行为 | 自动验证 |
+| --- | --- | --- |
+| 中文选区 | 在中英文混排的对话里拖选，高亮和复制内容与鼠标位置一致 | [选区](scripts/freehand-update/selection.py) |
+| 推理等级 | 空闲时按 Shift+↑ / ↓，在当前模型支持的等级间切换 | [快捷键](scripts/freehand-update/check.py) |
+| 输入框复制 | 全屏模式下用鼠标选中草稿，松开即复制 | [复制](scripts/freehand-update/input_copy.py) |
+| 滚动条 | 向上回看时显示低对比度滚动条，保留新消息提示，回到底部隐藏 | [滚动](scripts/freehand-update/scrollbar.py) |
+| 图片预览 | Ctrl+V 粘贴截图或 Finder 图片文件。优先读取图片原件，缩略图与草稿之间留一行 | [预览](scripts/freehand-update/previews.py) |
+| 公式 | 常见 LaTeX 公式转为可复制的 Unicode，支持跨行公式，未知命令保留原文 | [公式](scripts/freehand-update/formulas.py) |
+| Plan | Shift+Tab 或 `/plan` 手动切换。底栏常驻 Plan，菜单、帮助和临时提示均保留标识 | [交互与权限](tests/test_plan_personal.py) |
+| 个人版号 | 启动横幅显示上游版本和个人构建号，升级日志另列提交号 | [横幅](tests/test_terminal.py) |
+
+### 使用边界
+
+- **图片**　Ghostty 和 Rex 可用 Kitty 图形协议。Orca 取决于终端能力及配置。
+  不支持该协议时使用字符预览。Cmd+V 由终端处理文本。Finder 文件引用另有[剪贴板测试](tests/test_tui.py)。
+- **公式**　支持常见符号、分数、根式、上下标和对齐行。无法完整表示的下标会显示为 `R_5D` 等文本。
+  不提供完整 TeX 排版。
+- **Plan**　模型先查项目，关键需求仍不清楚时可直接提问。自然语言回答即可。
+  模型用独立成行的 `<proposed_plan>` 和 `</proposed_plan>` 包住最终方案时，CLI 显示计划卡片。
+  没有执行菜单。聊天内容不会解除只读。确认后先手动切回 Agent，再发送执行请求。重启默认回到 Agent。
+- **只读范围**　macOS `sandbox-exec` 限制模型的 Bash 及子进程写入 Git 根目录，非 Git 项目则保护工作目录。
+  项目内的缓存同样只读。项目外的临时文件、外部服务、已有进程、钩子和手动 `!` 命令不在保护范围内。
+
+## 兼容性记录
+
+| 上游基线 | 个人版 | 合并与验证结果 |
+| --- | --- | --- |
+| 0.1.5 开发线 | v1–v7 | 历史构建。v6 的界面改动在合入上游前通过 127 项测试，没有逐版完整测试记录 |
+| v0.1.6 发布提交 `e4bfb39` | v8 `0e7ab3a` | 发布提交已在分支历史中。已安装包六组自检全部通过 |
+| v0.1.6 后的 main `deb5893` | v8 加 4 个上游提交 | 仅在临时副本试合并。无文本冲突，六组自检和 158 项定向测试通过，未安装 |
+
+六组自检指上表前六个脚本。其中 `check.py` 还覆盖 Plan 的只读限制、卡片和底栏。
+158 项测试来自下方列出的六个测试文件。结果仅适用于表中提交和测试环境，
+不代表对每个终端的真机验证，也不覆盖完整 Web 和桌面端。
+
+## 个人版更新日志
+
+构建号按 `b5486f9` 之后的第一父链提交数计算。普通提交、文档提交和上游合并各计一次。
+重复安装同一提交不增号。一次升级可能跨过多个编号，表中的构建不一定都单独安装过。
+
+| 个人版 | 提交 | 变化 |
+| --- | --- | --- |
+| v9 | 仅文档 | 新增中文维护记录和兼容性检查步骤，运行代码与 v8 相同 |
+| v8 | `0e7ab3a` | 合入官方 v0.1.6 发布提交 `e4bfb39` |
+| v7 | `489e8b0` | Plan 引导模型先探索项目，再就关键疑问直接提问 |
+| v6 | `280274f` | 合入上游 `14444cb`，包含本地图片不完整时的对话回放修复 |
+| v5 | `8a2db38` | Plan 移至推理等级后方，底栏空间不足时优先保留标识 |
+| v4 | `402dc40` | Plan 移至上分隔线右端，取消额外空行 |
+| v3 | `2fb0d89` | Plan 标识与输入框之间增加一行留白 |
+| v2 | `c6cc263` | Plan 从底栏移至输入框上分隔线，避免被临时提示遮挡 |
+| v1 | `f8e5608` | 启动横幅开始使用简短个人构建号 |
+
+编号前已加入中文选区、推理等级、自动复制、滚动条、图片预览、Unicode 公式、
+Plan 只读保护和计划卡片。相关提交可用 `git log --first-parent --oneline a5e3ebe..b5486f9` 查看。
+
+## 上游冲突与功能退役
+
+- **v0.1.6**　无需解决合并冲突。试合并 `deb5893` 时，双方都改过
+  [runtime/agent.py](src/freehand/runtime/agent.py)。上游新增 `invalid_prompt` 不重试规则，
+  个人版修改 Bash 启动参数，两处自动合并，重试和 Plan 测试通过。
+- **已退役**　`8df4bfd` 移除五个独立补丁文件，改用分支合并。对应的功能和测试继续保留。
+  v3、v4 的旧 Plan 布局已被 v5 取代。截至 v8，尚无因上游完全覆盖而删除的个人功能。
+- **以后遇到重叠功能**　先用上表的测试对比官方行为，核对快捷键、终端支持和权限边界。
+  完全覆盖时删除重复实现，保留必要的回归测试，记录上游提交、退役版本和用户可见变化。
+
+## 升级和故障处理
+
+首次安装见[安装说明](scripts/freehand-update/README.md)。日常运行 `freehand-update`，成功后重启 CLI。
+[升级脚本](scripts/freehand-update/freehand-update) 在专用目录同步 fork，再合并微软的 **main**，
+因此可能包含最新发布标签之后的提交。它先用 Python 3.12 和锁定依赖完成六组自检，
+有新合并时推送到 fork 的 `personal`，最后安装本机工具。不会自动改写本文或运行 158 项测试。
+
+**只检查兼容性时**，在独立副本中试合并，避免运行会推送和安装的升级命令。
+以下示例检查官方标签。检查开发线时可把 `upstream` 改成 `refs/heads/main`。
+合并失败时先查看 `git status`，不要继续测试带冲突标记的代码。
+
+```sh
+(
+  set -e
+  tmp=$(mktemp -d)
+  echo "$tmp"
+  git clone --branch personal --single-branch https://github.com/AlanGuo/FreeHand.git "$tmp/repo"
+  cd "$tmp/repo"
+  upstream=refs/tags/v0.1.6
+  git fetch --no-tags https://github.com/microsoft/FreeHand.git "$upstream"
+  git rev-parse HEAD 'FETCH_HEAD^{commit}'
+  git merge --no-commit --no-ff FETCH_HEAD
+  uv sync --locked --python 3.12 --extra dev --no-editable
+  for check in selection check input_copy scrollbar previews formulas; do
+    .venv/bin/python -IB "scripts/freehand-update/$check.py"
+  done
+  env -u NO_COLOR .venv/bin/python -m pytest -q tests/test_plan_personal.py tests/test_tui.py \
+    tests/test_tui_fixes.py tests/test_terminal.py tests/test_terminal_theme.py tests/test_retry.py
+)
+```
+
+| 现象 | 处理 |
+| --- | --- |
+| 更新目录有改动、分支错误或有未推送提交 | 先核对 `~/.local/share/freehand-personal/repo` 的状态和提交，保留本地工作 |
+| 合并冲突或自检失败 | 脚本会中止未完成的合并。用独立副本复现并修复，验证后推送到 personal，再运行升级 |
+| 推送成功但安装失败 | 对照升级日志和启动横幅，排除依赖或安装错误后重跑。远端可能已领先本机 |
+| 升级后发现回归 | 记录最后可用提交、失败测试和复现条件。在独立副本修复或回退相关改动，避免重写共享分支历史 |
+
+每次验证新上游版本后，在兼容性表追加上游提交、个人版基线、验证范围和结果，
+注明是试合并还是已安装。若发生冲突或移除功能，同步更新对应记录。
