@@ -28,7 +28,9 @@ ln -sfn "$HOME/.local/share/freehand-personal/repo/scripts/freehand-update/freeh
 
 ## Update
 
-The welcome shows the upstream version followed by `personal` and the installed commit’s first 12 characters.
+The welcome shows the upstream version followed by a short build number, for example `v0.1.5 · personal v1`.
+Each first-parent commit after `b5486f9240d1` adds one, including one per upstream merge.
+Reinstalling the same commit keeps its number. The updater also prints the short commit ID.
 A source checkout shows `personal dev`.
 
 Run `freehand-update` and restart FreeHand. It fetches the Fork's personal branch and Microsoft's main,

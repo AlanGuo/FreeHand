@@ -108,11 +108,12 @@ def test_the_welcome_is_the_logos_f_the_name_and_the_slogan(tmp_path, monkeypatc
     monkeypatch.setenv("OPENAI_API_KEY", "sk-in-the-environment")
     app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, pt_output=DummyOutput())
     buf = io.StringIO()
+    monkeypatch.setattr(brand, "REVISION", "v12")
     app.print_banner(Console(file=buf, force_terminal=False, width=80))
     lines = buf.getvalue().splitlines()
     assert len(lines) == len(brand.MARK) and all(get_cwidth(line) <= 80 for line in lines)
     assert all(mark in line for mark, line in zip(brand.MARK, lines))            # the f, a row each
-    assert f"v{ui.__version__} · personal {brand.REVISION}" in lines[1]
+    assert f"v{ui.__version__} · personal v12" in lines[1]
     assert "Freehand  v" in lines[1] and lines[2].endswith("Give the model a freehand!")
     assert "gpt-6.1-sol" in lines[4] and "sandbox" not in lines[4] and lines[5].strip()
     assert all(len(a) == len(b) and all((x == " ") == (y == " ") for x, y in zip(a, b))

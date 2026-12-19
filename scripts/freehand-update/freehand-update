@@ -8,6 +8,8 @@ import sys
 
 FORK = "https://github.com/AlanGuo/FreeHand.git"
 UPSTREAM = "https://github.com/microsoft/FreeHand.git"
+# Last unnumbered personal build. Each upstream merge counts as one build.
+VERSION_BASE = "b5486f9240d1c946bc6e9bf5dd6f98eec7e3c8e9"
 
 
 def run(*args):
@@ -55,6 +57,7 @@ def update():
             if Path(".git/MERGE_HEAD").exists():
                 run("git", "merge", "--abort")
         head = git("rev-parse", "HEAD")
+        number = git("rev-list", "--count", "--first-parent", f"{VERSION_BASE}..{head}")
         if head != base:
             run("git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
                 "push", FORK, "HEAD:refs/heads/personal")
@@ -63,13 +66,13 @@ def update():
         # Stamp the installed package, so the welcome never reads the user's project or a newer checkout.
         stamp = Path("src/freehand/_personal.py")
         with stamp.open("x") as f:
-            f.write(f'REVISION = "{head[:12]}"\n')
+            f.write(f'REVISION = "v{number}"\n')
         try:
             run("uv", "tool", "install", "--force", "--python", "3.12", "--reinstall-package", "freehand-ai",
                 "--constraints", "../constraints.txt", ".")
         finally:
             stamp.unlink()
-        print(f"FreeHand personal {head[:12]} 已安装，六项自检通过。请重启 FreeHand。")
+        print(f"FreeHand personal v{number} ({head[:12]}) 已安装，六项自检通过。请重启 FreeHand。")
 
 
 if __name__ == "__main__":
