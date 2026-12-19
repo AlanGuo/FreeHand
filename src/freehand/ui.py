@@ -1317,7 +1317,9 @@ def plan_turn(agent: Agent):
     prompt, prefix = agent.prompt, agent.bash_prefix
     agent.bash_prefix = [SANDBOX, "-D", f"PROJECT={root}", "-p", PLAN_PROFILE, *prefix]
     agent.prompt += (
-        "\n\nPlan mode: propose a plan. The project is read-only. Do not implement changes. Wrap the final plan in "
+        "\n\nPlan mode: propose a plan. The project is read-only. Do not implement changes. "
+        "Resolve what you can by exploring the project first. Ask clarifying questions when important decisions "
+        "or requirements remain unclear. Wrap the final plan in "
         "<proposed_plan> and </proposed_plan>, each tag on its own line. If asked to execute, remind the user "
         "to leave Plan mode with Shift+Tab or /plan and then ask again."
     )

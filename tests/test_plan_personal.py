@@ -49,7 +49,11 @@ echo cached > ../../cache
             assert not (work / "new").exists() and not (root / "renamed").exists()
             assert (tmp_path / "cache").read_text().strip() == "cached"
             assert "unchanged" in str(srv.requests[1]["input"])
-            assert all("Plan mode:" in r["instructions"] for r in srv.requests[:2])
+            for request in srv.requests[:2]:
+                instructions = request["instructions"]
+                assert "Plan mode:" in instructions
+                assert "exploring the project first" in instructions
+                assert "Ask clarifying questions when important decisions or requirements remain unclear" in instructions
             assert app.agent.prompt == original and not app.agent.bash_prefix
             app.handle("/plan")
             assert not app.plan_mode
