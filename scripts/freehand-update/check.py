@@ -1,4 +1,5 @@
 import os
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -6,6 +7,7 @@ from unittest.mock import Mock, patch
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
+from rich.console import Console
 from freehand import session, tui, ui
 
 cfg = {"reasoning_effort": "medium"}
@@ -45,4 +47,9 @@ with TemporaryDirectory() as tmp, patch.dict(os.environ, FREEHAND_HOME=str(Path(
     assert agent.prompt == original
     result = agent.tool_bash({"command": "touch allowed"}, 2)
     assert (project / "allowed").exists(), result
+    output = StringIO()
+    renderer = ui.Renderer(Console(file=output, width=80), live=True, draw_spinner=False)
+    renderer.write("<proposed_plan>\n# Plan\n\n1. Read the code\n</proposed_plan>", "text")
+    renderer.close_line()
+    assert "Proposed Plan" in output.getvalue() and "Shift+Tab or /plan" in output.getvalue()
     print("Plan mode OK")

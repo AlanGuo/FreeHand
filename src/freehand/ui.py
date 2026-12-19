@@ -35,6 +35,7 @@ from rich.markdown import (
     TableElement,
 )
 from rich.padding import Padding
+from rich.panel import Panel
 from rich.segment import Segment
 from rich.syntax import Syntax
 from rich.table import Table
@@ -624,7 +625,8 @@ class Renderer:
         self.open: str | None = None        # "text" or "reasoning" while streamed lines are in progress
         self.partial = ""                    # the streamed line not yet complete
         self.md: list[str] = []              # reply lines waiting for the end of their Markdown block
-        self.fence = False                   # inside a ``` code block
+        self.fence = ""                      # opening marker of a fenced code block
+        self.in_plan = False
         self.in_reply = False                # the current reply already has its bullet
         self.thinking = thinking if thinking in self.THINKING else "titles"
         self.summary = ""                    # the reasoning summary part being streamed
@@ -766,12 +768,14 @@ class Renderer:
         self.flush_md()
 
     def flush_md(self) -> None:
+        # Interrupted plans still show their text, without presenting a partial draft as final.
+        self.in_plan, self.fence = False, ""
         if not self.md:
             return
-        text, self.md, self.fence = "\n".join(self.md), [], False
+        text, self.md = "\n".join(self.md), []
         self.reply(text)
 
-    def reply(self, text: str, mark_style: str = "") -> None:
+    def reply(self, text: str, mark_style: str = "", *, plan: bool = False) -> None:
         rest = Text(PIPE + "  ", style="rule")
         if self.in_reply:
             self.c.print(Text(PIPE, style="rule"))
@@ -782,7 +786,17 @@ class Renderer:
             mark = Text(BRANCH, style="rule")
             if mark_style:
                 mark.append("✓ ", style=mark_style)
-        self.c.print(Deferred(lambda: gutter(self.c, mark, Md(text, self.syntax), rest)), no_wrap=True, crop=False)
+
+        def render() -> Text:
+            body = Md(text, self.syntax)
+            if not plan:
+                return gutter(self.c, mark, body, rest)
+            hint = Text("Shift+Tab or /plan to exit Plan, then ask to execute.", style="dim")
+            card = Panel(Group(body, Text(), hint), title=Text("Proposed Plan", style="accent.bold"),
+                         title_align="left", border_style="rule")
+            return gutter(self.c, mark, card, rest)
+
+        self.c.print(Deferred(render), no_wrap=True, crop=False)
         self.last_kind = "reply"
 
     def write(self, text: str, kind: str) -> None:
@@ -809,13 +823,26 @@ class Renderer:
                 self.c.print(self.threaded(Text(clean(line), style="dim italic"), Text(PIPE + " ", style="rule")))
             return
         stripped = line.strip()
-        if stripped.startswith(("```", "~~~")):
+        if self.fence:
             self.md.append(line)
-            self.fence = not self.fence
-            if not self.fence:
-                self.flush_md()
-        elif self.fence:
+            if stripped.startswith(self.fence) and not stripped.strip(self.fence[0]):
+                self.fence = ""
+                if not self.in_plan:
+                    self.flush_md()
+        elif fence := re.match(r"`{3,}|~{3,}", stripped):
+            self.fence = fence[0]
             self.md.append(line)
+        elif self.in_plan:
+            if stripped == "</proposed_plan>":
+                body = "\n".join(self.md).strip("\n")
+                self.md, self.in_plan = [], False
+                if body.strip():
+                    self.reply(body, plan=True)
+            else:
+                self.md.append(line)
+        elif self.live and stripped == "<proposed_plan>":
+            self.flush_md()
+            self.in_plan = True
         elif not stripped:
             from freehand.formulas import pending_display
             if pending_display(self.md):
@@ -830,7 +857,7 @@ class Renderer:
         retry streams the whole reply again); on the full screen the activity line says why, elsewhere a line."""
         self.spinner.stop()
         streamed = self.partial or self.md or self.open
-        self.partial, self.open, self.md, self.fence = "", None, [], False
+        self.partial, self.open, self.md, self.fence, self.in_plan = "", None, [], "", False
         self.summary, self.summary_shown, self.title = "", 0, None
         if self.call_state is not None:
             mark, self.printed, self.last_kind, self.in_reply, self.stream_chars = self.call_state
@@ -1289,7 +1316,11 @@ def plan_turn(agent: Agent):
     root = session.project_key(Path(agent.cfg["workdir"]))
     prompt, prefix = agent.prompt, agent.bash_prefix
     agent.bash_prefix = [SANDBOX, "-D", f"PROJECT={root}", "-p", PLAN_PROFILE, *prefix]
-    agent.prompt += "\n\nPlan mode: propose a plan. The project is read-only. Do not modify project files."
+    agent.prompt += (
+        "\n\nPlan mode: propose a plan. The project is read-only. Do not implement changes. Wrap the final plan in "
+        "<proposed_plan> and </proposed_plan>, each tag on its own line. If asked to execute, remind the user "
+        "to leave Plan mode with Shift+Tab or /plan and then ask again."
+    )
     try:
         yield
     finally:
