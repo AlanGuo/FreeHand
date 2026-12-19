@@ -60,8 +60,15 @@ def update():
                 "push", FORK, "HEAD:refs/heads/personal")
         run("uv", "export", "--locked", "--no-emit-project", "--no-hashes", "--output-file",
             "../constraints.txt", "--quiet")
-        run("uv", "tool", "install", "--force", "--python", "3.12", "--reinstall-package", "freehand-ai",
-            "--constraints", "../constraints.txt", ".")
+        # Stamp the installed package, so the welcome never reads the user's project or a newer checkout.
+        stamp = Path("src/freehand/_personal.py")
+        with stamp.open("x") as f:
+            f.write(f'REVISION = "{head[:12]}"\n')
+        try:
+            run("uv", "tool", "install", "--force", "--python", "3.12", "--reinstall-package", "freehand-ai",
+                "--constraints", "../constraints.txt", ".")
+        finally:
+            stamp.unlink()
         print(f"FreeHand personal {head[:12]} 已安装，六项自检通过。请重启 FreeHand。")
 
 

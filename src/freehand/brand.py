@@ -11,6 +11,11 @@ from rich.text import Text
 
 from freehand import meter
 
+try:
+    from freehand._personal import REVISION
+except ModuleNotFoundError:
+    REVISION = "dev"
+
 MARK = ["   ⢰⠋⢳",
         "   ⢸ ⡼",
         "   ⣼⠞⠁",
@@ -53,7 +58,7 @@ def banner(p: dict[str, str], version: str, lines: list[Text], drawn: bool = Tru
     Without *drawn* (a terminal that cannot show braille) the same text stands alone."""
     head = Text()
     head.append(NAME, style="bold")
-    head.append(f"  v{version}", style="dim")
+    head.append(f"  v{version} · personal {REVISION}", style="dim")
     beside = [Text(), head, slogan(p), Text(), *lines]
     if not drawn:
         return [Text("  ") + row for row in beside[1:]]

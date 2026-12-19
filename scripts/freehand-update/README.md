@@ -28,6 +28,9 @@ ln -sfn "$HOME/.local/share/freehand-personal/repo/scripts/freehand-update/freeh
 
 ## Update
 
+The welcome shows the upstream version followed by `personal` and the installed commit’s first 12 characters.
+A source checkout shows `personal dev`.
+
 Run `freehand-update` and restart FreeHand. It fetches the Fork's personal branch and Microsoft's main,
 then tests the merge in a separate environment with Python 3.12 and the locked dependencies.
 It pushes a tested merge only to AlanGuo/FreeHand personal, then installs a non-editable uv tool from that checkout.
