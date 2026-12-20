@@ -1,9 +1,9 @@
 # FreeHand 个人版维护记录
 
 适用于 [AlanGuo/FreeHand 的 personal 分支](https://github.com/AlanGuo/FreeHand/tree/personal) 和 macOS 交互式 CLI。
-个人版保留默认模式的模型指令和工具。只有手动开启 Plan 时，才添加规划指令和项目只读限制。
+个人版保留默认模式的模型指令和工具。Plan 和 Side 都限制项目写入，只有 Plan 添加规划指令。
 
-**最近验证的安装版本为 Freehand v0.1.6 · personal v8（`0e7ab3a`）。**
+**分屏版本为 Freehand v0.1.6 · personal v11（上游 `7baf3e5`）。**
 已包含[官方 v0.1.6](https://github.com/microsoft/FreeHand/releases/tag/v0.1.6) 的发布提交 `e4bfb39`。
 启动横幅显示实际安装的个人版号。`freehand --version` 只显示上游版本。
 
@@ -18,6 +18,7 @@
 | 图片预览 | Ctrl+V 粘贴截图或 Finder 图片文件。优先读取图片原件，缩略图与草稿之间留一行 | [预览](scripts/freehand-update/previews.py) |
 | 公式 | 常见 LaTeX 公式转为可复制的 Unicode，支持跨行公式，未知命令保留原文 | [公式](scripts/freehand-update/formulas.py) |
 | Plan | Shift+Tab 或 `/plan` 手动切换。底栏常驻 Plan，菜单、帮助和临时提示均保留标识 | [交互与权限](tests/test_plan_personal.py) |
+| Side | 主任务运行时用 `/side 问题` 开启独立对话，Alt+S 切换焦点 | [分屏测试](tests/test_side_personal.py) |
 | 个人版号 | 启动横幅显示上游版本和个人构建号，升级日志另列提交号 | [横幅](tests/test_terminal.py) |
 
 ### Side 分屏对话
@@ -58,9 +59,10 @@ Side 的 Bash 限制项目和主会话目录写入。两侧仍读取同一份工
 | 0.1.5 开发线 | v1–v7 | 历史构建。v6 的界面改动在合入上游前通过 127 项测试，没有逐版完整测试记录 |
 | v0.1.6 发布提交 `e4bfb39` | v8 `0e7ab3a` | 发布提交已在分支历史中。已安装包六组自检全部通过 |
 | v0.1.6 后的 main `deb5893` | v8 加 4 个上游提交 | 仅在临时副本试合并。无文本冲突，六组自检和 158 项定向测试通过，未安装 |
+| v0.1.6 后的 main `7baf3e5` | v11 | 已解决两处文件冲突。非编辑安装包通过七组自检和 294 项定向测试 |
 
 v8 的六组自检指上表前六个脚本。v10 起另加 Side 自检。其中 `check.py` 还覆盖 Plan 的只读限制、卡片和底栏。
-158 项测试来自下方列出的六个测试文件。结果仅适用于表中提交和测试环境，
+v8 的 158 项测试来自下方命令中的前六个测试文件。结果仅适用于表中提交和测试环境，
 不代表对每个终端的真机验证，也不覆盖完整 Web 和桌面端。
 
 ## 个人版更新日志
@@ -70,7 +72,8 @@ v8 的六组自检指上表前六个脚本。v10 起另加 Side 自检。其中 
 
 | 个人版 | 提交 | 变化 |
 | --- | --- | --- |
-| v10 | Side | 新增独立的只读分屏会话、手动同步和安装自检 |
+| v11 | 上游 `7baf3e5` | 合入上游 9 个提交，保留状态行、技能补全和个人版底栏 |
+| v10 | `ad79cd2` | 新增独立的只读分屏会话、手动同步和安装自检 |
 | v9 | 仅文档 | 新增中文维护记录和兼容性检查步骤，运行代码与 v8 相同 |
 | v8 | `0e7ab3a` | 合入官方 v0.1.6 发布提交 `e4bfb39` |
 | v7 | `489e8b0` | Plan 引导模型先探索项目，再就关键疑问直接提问 |
@@ -86,11 +89,14 @@ Plan 只读保护和计划卡片。相关提交可用 `git log --first-parent --
 
 ## 上游冲突与功能退役
 
+- **v11**　合并 `7baf3e5` 时，`tui.py` 和 `ui.py` 在导入、状态行、Plan 切换和退出清理处冲突。
+  合并时保留技能补全、用户状态行和个人版的 Plan 常驻底栏。关闭时清理 Side 及状态行后台任务。
+
 - **v0.1.6**　无需解决合并冲突。试合并 `deb5893` 时，双方都改过
   [runtime/agent.py](src/freehand/runtime/agent.py)。上游新增 `invalid_prompt` 不重试规则，
   个人版修改 Bash 启动参数，两处自动合并，重试和 Plan 测试通过。
 - **已退役**　`8df4bfd` 移除五个独立补丁文件，改用分支合并。对应的功能和测试继续保留。
-  v3、v4 的旧 Plan 布局已被 v5 取代。截至 v8，尚无因上游完全覆盖而删除的个人功能。
+  v3、v4 的旧 Plan 布局已被 v5 取代。截至 v11，尚无因上游完全覆盖而删除的个人功能。
 - **以后遇到重叠功能**　先用上表的测试对比官方行为，核对快捷键、终端支持和权限边界。
   完全覆盖时删除重复实现，保留必要的回归测试，记录上游提交、退役版本和用户可见变化。
 
@@ -99,10 +105,10 @@ Plan 只读保护和计划卡片。相关提交可用 `git log --first-parent --
 首次安装见[安装说明](scripts/freehand-update/README.md)。日常运行 `freehand-update`，成功后重启 CLI。
 [升级脚本](scripts/freehand-update/freehand-update) 在专用目录同步 fork，再合并微软的 **main**，
 因此可能包含最新发布标签之后的提交。它先用 Python 3.12 和锁定依赖完成七组自检，
-有新合并时推送到 fork 的 `personal`，最后安装本机工具。不会自动改写本文或运行 158 项测试。
+有新合并时推送到 fork 的 `personal`，最后安装本机工具。不会自动改写本文或运行完整定向测试。
 
 **只检查兼容性时**，在独立副本中试合并，避免运行会推送和安装的升级命令。
-以下示例检查官方标签。检查开发线时可把 `upstream` 改成 `refs/heads/main`。
+以下示例检查上游开发线。复查官方发布版时可把 `upstream` 改成 `refs/tags/v0.1.6`。
 合并失败时先查看 `git status`，不要继续测试带冲突标记的代码。
 
 ```sh
@@ -112,7 +118,7 @@ Plan 只读保护和计划卡片。相关提交可用 `git log --first-parent --
   echo "$tmp"
   git clone --branch personal --single-branch https://github.com/AlanGuo/FreeHand.git "$tmp/repo"
   cd "$tmp/repo"
-  upstream=refs/tags/v0.1.6
+  upstream=refs/heads/main
   git fetch --no-tags https://github.com/microsoft/FreeHand.git "$upstream"
   git rev-parse HEAD 'FETCH_HEAD^{commit}'
   git merge --no-commit --no-ff FETCH_HEAD
@@ -121,7 +127,9 @@ Plan 只读保护和计划卡片。相关提交可用 `git log --first-parent --
     .venv/bin/python -IB "scripts/freehand-update/$check.py"
   done
   env -u NO_COLOR .venv/bin/python -m pytest -q tests/test_plan_personal.py tests/test_tui.py \
-    tests/test_tui_fixes.py tests/test_terminal.py tests/test_terminal_theme.py tests/test_retry.py tests/test_side_personal.py
+    tests/test_tui_fixes.py tests/test_terminal.py tests/test_terminal_theme.py tests/test_retry.py \
+    tests/test_side_personal.py tests/test_terminal_safety.py tests/test_interactive.py tests/test_tui_details.py \
+    tests/test_status_line_command.py tests/test_usercommands.py tests/test_inputs.py
 )
 ```
 

@@ -71,6 +71,8 @@ class Side(Interactive):
                                         history=InMemoryHistory(), style=self.style, log=self.log, parent=main.prompt)
             self.prompt.bar_kind = main.prompt.bar_kind
         except Exception:
+            if hasattr(self, "status_cmd"):
+                self.status_cmd.close()
             self.temp.cleanup()
             raise
 
@@ -139,6 +141,7 @@ class Side(Interactive):
         return ok
 
     def dispose(self) -> None:
+        self.status_cmd.close()
         self.interrupt()
         self.wait_stage(cut=True)
 

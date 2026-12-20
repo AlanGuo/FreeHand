@@ -118,3 +118,36 @@ def test_side_live(tmp_path, monkeypatch):
                 thread.join(5)
     finally:
         srv.close()
+
+
+def test_close_running_side_pairs_tools_and_leaves_main_alone(tmp_path, monkeypatch):
+    srv = FakeResponses([[call("bash", 2, command="sleep 15")]])
+    try:
+        monkeypatch.setenv("OPENAI_API_KEY", "local-test")
+        session.save_setting("api_base", srv.url)
+        project = tmp_path / "project"
+        project.mkdir()
+        with create_pipe_input() as pipe:
+            main = ui.Interactive(session.create(project, interactive=True), project, pt_input=pipe,
+                                  pt_output=Screen(), console=Console(file=tui.ScreenLog(), width=120))
+            main.prompt = main.make_prompt()
+            main.handle("/side")
+            assert main.side is None
+            main.agent.add_user_context("main work")
+            main.agent.items.append(call("bash", 1, command="pending"))
+            main.busy = True
+            try:
+                main.handle("/side explain")
+                side = main.side
+                wait_until(lambda: side.agent._proc is not None, timeout=5)
+                assert "Still running in Main" in str(srv.requests[0]["input"])
+                assert "Still running in Main" not in str(main.agent.items)
+                side.handle("/side close")
+                wait_until(lambda: not side.dir.exists(), timeout=5)
+                assert main.side is None and main.busy and not main.stopping
+                assert not main.agent._cancel.is_set()
+            finally:
+                main.close_side()
+                main.status_cmd.close()
+    finally:
+        srv.close()
