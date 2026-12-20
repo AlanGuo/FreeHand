@@ -26,10 +26,12 @@ from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.history import History
 from prompt_toolkit.input.ansi_escape_sequences import ANSI_SEQUENCES
 from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.key_binding.key_bindings import DynamicKeyBindings
 from prompt_toolkit.key_binding.bindings.vi import TextObjectType, create_operator_decorator, vi_register_names
 from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, VSplit, Window
+from prompt_toolkit.layout.containers import DynamicContainer
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl, UIContent, UIControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
@@ -51,7 +53,7 @@ Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
              ("enter", "send"), ("alt+enter", "new line"), ("↑ ↓", "history"), ("ctrl+r", "search history"),
              ("ctrl+g", "edit in $EDITOR"), ("alt+p", "switch model"), ("shift+↑ ↓", "reasoning effort"),
-             ("shift+tab", "toggle Plan mode"),
+             ("shift+tab", "toggle Plan mode"), ("alt+s", "open/switch Side"),
              ("esc", "stop the model"), ("esc esc", "rewind, or clear"), ("ctrl+o", "command output"),
              ("ctrl+v", "paste an image"), ("pgup pgdn", "scroll"), ("ctrl+f", "search"),
              ("alt+↑ ↓", "your messages"), ("ctrl+l", "redraw"), ("ctrl+d", "quit")]
@@ -178,6 +180,7 @@ class ScreenLog:
         self.width = 0                         # of the pane, as last drawn
         self.on_change = on_change
         self.on_width: Callable[[int], None] = lambda w: None
+        self.on_focus: Callable[[], None] = lambda: None
         self.on_copy: Callable[[str], None] = lambda text: None
         self.lock = threading.RLock()
         self.sel: tuple[Pos, Pos] | None = None   # (the cell the drag started on, the cell it is on), both taken
@@ -591,6 +594,7 @@ class LogControl(UIControl):
     def mouse_handler(self, mouse_event: MouseEvent) -> Any:
         kind, at = mouse_event.event_type, mouse_event.position
         if kind == MouseEventType.MOUSE_DOWN:
+            self.log.on_focus()
             self.bar.grab = None
         elif self.bar.grab is not None:
             return self.bar.mouse_handler(mouse_event)
@@ -795,7 +799,8 @@ class InputBuffer(Buffer):
 class ImagePreviews:
     """A row of draft attachments, six columns by three rows each."""
 
-    def __init__(self, host: Host, buffer: Buffer, full_screen: bool) -> None:
+    def __init__(self, host: Host, buffer: Buffer, full_screen: bool, width: Callable[[], int]) -> None:
+        self.width = width
         self.host, self.buffer = host, buffer
         program = os.getenv("TERM_PROGRAM", "").lower()
         self.kitty = full_screen and not os.getenv("TMUX") and (
@@ -806,6 +811,7 @@ class ImagePreviews:
         self.window = Window(FormattedTextControl(lambda: self.fragments), height=4)  # One blank row below images.
         self.placed: list[int] = []
         self.frame: Any = None
+        self.key_offset = 0
 
     def thumbnail(self, data: bytes) -> Any:
         import base64
@@ -839,7 +845,7 @@ class ImagePreviews:
                 n = int(token)
                 if n in images:
                     visible[n] = images[n][1]
-        count = min(8, (size.columns - 1) // 7)
+        count = min(8, (self.width() - 1) // 7)
         tiles = {}
         for n, data in visible.items():
             if len(tiles) >= count:
@@ -866,6 +872,11 @@ class ImagePreviews:
                     else:
                         self.fragments.extend(tile[row])
 
+    def clear(self, out: Any) -> None:
+        for key in self.placed:
+            out.write_raw(f"\x1b_Ga=d,d=I,i={key},q=2\x1b\\")
+        self.placed.clear()
+
     def paint(self, app: Application[Any]) -> None:
         if not self.kitty:
             return
@@ -876,15 +887,13 @@ class ImagePreviews:
             return
         self.frame = frame
         out = app.output
-        for key in self.placed:
-            out.write_raw(f"\x1b_Ga=d,d=I,i={key},q=2\x1b\\")
-        self.placed.clear()
+        self.clear(out)
         if pos:
             out.write_raw("\x1b7")
             for index, (_, payload) in enumerate(self.tiles.values()):
                 if not payload:
                     continue
-                key = (os.getpid() << 8) + index + 1
+                key = (os.getpid() << 8) + self.key_offset + index + 1
                 self.placed.append(key)
                 out.cursor_goto(pos.ypos + 1, pos.xpos + 3 + index * 7)
                 header = f"a=T,f=100,i={key},c=6,r=3,C=1,q=2,"
@@ -902,7 +911,7 @@ class InputArea:
 
     def __init__(self, host: Host, *, commands: dict[str, str], files: Any, history: History, style: Any,
                  needs_arg: set[str] = frozenset(), input: Any = None, output: Any = None,
-                 log: "ScreenLog | None" = None, vim: bool = False) -> None:
+                 log: "ScreenLog | None" = None, vim: bool = False, parent: InputArea | None = None) -> None:
         self.host, self.commands, self.files, self.needs_arg = host, commands, files, needs_arg
         self.buffer = InputBuffer(history=history, multiline=True, on_text_changed=lambda _: self._text_changed())
         self.find = Buffer(multiline=False, on_text_changed=lambda _: self._find_changed())   # Ctrl-F's query
@@ -922,30 +931,75 @@ class InputArea:
         self.bar_origin = (0, 12)                          # where the footer's bar is: (column, cells)
         self.bar_kind = "wide"                             # meter.KINDS
         self.log = log
-        self.previews = ImagePreviews(host, self.buffer, log is not None)
-        self.app = Application(layout=Layout(self._layout() if log is None else HSplit([log.window(), self._layout()]),
-                                             focused_element=self.input_window),
-                               key_bindings=self._bindings(), style=style, erase_when_done=log is None,
-                               full_screen=log is not None, refresh_interval=0.12, input=input, output=output,
-                               mouse_support=Condition(lambda: log is not None and mouse_capture[0]),
-                               editing_mode=EditingMode.VI if vim else EditingMode.EMACS)
+        self.previews = ImagePreviews(host, self.buffer, log is not None, self._width)
+        self.root = parent or self
+        self.active = self
+        self.companion: InputArea | None = None
+        self.split: VSplit | None = None
+        self.bindings = self._bindings()
+        self.pane = self._layout() if log is None else HSplit([log.window(), self._layout()])
+        if parent:
+            self.app = parent.app
+            self.previews.key_offset = 16
+        else:
+            layout = DynamicContainer(self._visible_panes) if log is not None else self.pane
+            self.app = Application(layout=Layout(layout, focused_element=self.input_window),
+                                   key_bindings=DynamicKeyBindings(lambda: self.active.bindings), style=style,
+                                   erase_when_done=log is None, full_screen=log is not None,
+                                   refresh_interval=0.12, input=input, output=output,
+                                   mouse_support=Condition(lambda: log is not None and mouse_capture[0]),
+                                   editing_mode=EditingMode.VI if vim else EditingMode.EMACS)
+            if log is not None:
+                hold_screen(self.app)
         self.app.before_render += self.previews.prepare
         self.app.after_render += self.previews.paint
         if log is not None:
-            hold_screen(self.app)
+            log.on_focus = self.focus
 
             def copied(text: str) -> None:
                 copy_to_clipboard(text, self.app.output)
                 self.flash(f"Copied {len(text)} characters", 2.0)
             log.on_copy = copied
+        if parent:
+            return
         self.app.ttimeoutlen = 0.1            # a lone Esc acts at once; Esc then Enter still adds a line
         self.app.timeoutlen = 0.15            # (Esc is also the start of Esc-Enter: wait for that only briefly)
         threading.Thread(target=self._animate, daemon=True).start()
 
+    def _wide(self) -> bool:
+        return self.root.split is not None and self.app.output.get_size().columns >= 96
+
+    def _visible_panes(self) -> Any:
+        return self.split if self._wide() else self.active.pane
+
+    def focus(self) -> None:
+        if self.root.active is self:
+            return
+        self.root.active = self
+        self.app.layout.focus(self.find_window if self.finding else self.input_window)
+        self.app.invalidate()
+
+    def show_side(self, side: InputArea) -> None:
+        self.companion = side
+        self.split = VSplit([HSplit([self.pane], width=self._width),
+                             Window(width=1, char="│", style="class:rule"), side.pane])
+        side.focus()
+
+    def hide_side(self, *, close: bool = False) -> None:
+        self.focus()
+        self.split = None
+        if close and self.companion:
+            preview = self.companion.previews
+            self.app.before_render -= preview.prepare
+            self.app.after_render -= preview.paint
+            preview.clear(self.app.output)
+            self.companion = None
+        self.app.invalidate()
+
     def _animate(self) -> None:
         """While the model works the activity line's light moves: redraw it often enough to look smooth."""
         while True:
-            if self.host.busy and self.app.is_running:
+            if self.app.is_running and (self.host.busy or self.companion and self.companion.host.busy):
                 self.app.invalidate()
                 time.sleep(1 / 30)
             else:
@@ -958,7 +1012,7 @@ class InputArea:
         self._text_changed()
         if self.finding:
             self.end_find()
-        if self.log is not None:
+        if self.log is not None and self.active is self:
             self.log.offset = 0                # back to the newest output
         return self.app.run()
 
@@ -1085,7 +1139,7 @@ class InputArea:
         self.app.invalidate()
 
     def shell_mode(self) -> bool:
-        return self.buffer.text.startswith("!")
+        return self is self.root and self.buffer.text.startswith("!")
 
     def _text_changed(self) -> None:
         self.menu_closed = False
@@ -1118,6 +1172,9 @@ class InputArea:
 
     def _submit(self) -> None:
         text = self.buffer.text
+        if self is self.root and text.split(maxsplit=1)[:1] == ["/side"] and text.startswith("/"):
+            self.app.exit(result=text)  # Keep the side question out of Main's persistent input history.
+            return
         if text.strip():
             # what a placeholder stands for: recalled later, "[Pasted text #1 +60 lines]" pointed at nothing
             keep = getattr(self.host, "for_history", None)
@@ -1125,6 +1182,13 @@ class InputArea:
             strings = self.buffer.history.get_strings()
             if kept.strip() and (not strings or strings[-1] != kept):
                 self.buffer.history.append_string(kept)
+        if self.root is not self:
+            self.buffer.reset()
+            if self.log is not None:
+                self.log.offset = 0
+            if text.strip():
+                self.host.handle(text)
+            return
         self.app.exit(result=text)
 
     def _placeholder(self, before: bool) -> tuple[int, int] | None:
@@ -1267,6 +1331,14 @@ class InputArea:
             # edit a long message in $VISUAL or $EDITOR; what is saved comes back to send
             self.edit_in_editor()
 
+        @kb.add("escape", "s", filter=typing)
+        @kb.add("escape", "S", filter=typing)
+        def _(event: Any) -> None:
+            if self.root.split and self.root.companion:
+                (self.root.companion if self is self.root else self.root).focus()
+            elif self.log is not None:
+                self.root.host.side_command("")
+
         @kb.add("escape", filter=typing & ~vi_insert)
         def _(event: Any) -> None:
             if self.menu_visible():
@@ -1275,6 +1347,8 @@ class InputArea:
                 self.help = False
             elif self.host.busy:
                 self.host.interrupt()
+            elif self is not self.root and not self.buffer.text:
+                self.root.hide_side()
             elif time.time() - self.last_esc < 1.0:      # Esc Esc: clear the input, or rewind
                 self.last_esc = 0.0
                 if self.buffer.text:
@@ -1288,6 +1362,9 @@ class InputArea:
         @kb.add("c-r", filter=~menu & typing)
         def _(event: Any) -> None:
             # also while the model works: looking through what was sent changes nothing it is doing
+            if self is not self.root:
+                self.flash("Use ↑ for Side history")
+                return
             self.left = self.buffer.text
             self.app.exit(result=HISTORY)
 
@@ -1316,7 +1393,9 @@ class InputArea:
         @kb.add("escape", "p", filter=typing)
         @kb.add("escape", "P", filter=typing)
         def _(event: Any) -> None:
-            if self.host.busy:
+            if self is not self.root:
+                self.flash("Side uses the model it opened with")
+            elif self.host.busy:
                 self.flash("Alt-P switches the model once it is done (esc stops it)", 2.0)
             else:
                 self.left = self.buffer.text
@@ -1330,6 +1409,8 @@ class InputArea:
                 self.host.interrupt()
             elif self.buffer.text:
                 self.clear_input()
+            elif self is not self.root:
+                self.root.hide_side()
             elif time.time() - self.last_ctrl_c < 1.5:
                 self.app.exit(exception=EOFError())
             else:
@@ -1340,6 +1421,8 @@ class InputArea:
         def _(event: Any) -> None:
             if self.buffer.text:
                 self.buffer.delete(1)
+            elif self is not self.root:
+                self.root.hide_side()
             elif self.host.busy and time.time() - self.last_ctrl_d > 3.0:
                 # said here, not in the conversation: it is about this key, not about the work
                 self.last_ctrl_d = time.time()
@@ -1447,16 +1530,21 @@ class InputArea:
 
         def prefix(line: int, wrap: int) -> Fragments:
             if line == 0 and wrap == 0:                 # in shell mode the typed ! is the mark (ShellMark)
-                return [] if self.shell_mode() else [("class:accent.bold", "› ")]
+                color = "class:accent.bold" if self.root.active is self else "class:dim"
+                return [] if self.shell_mode() else [(color, "› ")]
             return [("", "  ")]
 
         def placeholder() -> Fragments:
+            if self is not self.root:
+                return [("class:placeholder", "Ask a side question · Alt+S switches panes")]
             if self.host.busy:
                 return [("class:placeholder", "Write to the model; it reads this before its next step")]
             return [("class:placeholder", "Ask anything · / commands · @ files")]
 
         class MessageControl(BufferControl):
             def mouse_handler(control, mouse_event: MouseEvent) -> Any:
+                if mouse_event.event_type == MouseEventType.MOUSE_DOWN:
+                    self.focus()
                 result = super().mouse_handler(mouse_event)
                 if (self.log is not None and mouse_event.event_type == MouseEventType.MOUSE_UP
                         and mouse_event.button in (MouseButton.LEFT, MouseButton.UNKNOWN)
@@ -1482,7 +1570,7 @@ class InputArea:
                                                 wrap_lines=False),
                                          Window(height=1)]), filter=busy & ~staging),
             ConditionalContainer(Window(FormattedTextControl(self._stage), height=meter.STAGE_ROWS), filter=staging),
-            Window(char="─", height=1, style=rule),
+            Window(FormattedTextControl(self._pane_title), height=1, char="─", style=rule, wrap_lines=False),
             ConditionalContainer(self.previews.window, ~finding & Condition(lambda: bool(self.previews.fragments))),
             ConditionalContainer(self.input_window, filter=~finding),
             ConditionalContainer(self.find_window, filter=finding),
@@ -1495,12 +1583,25 @@ class InputArea:
                                  filter=Condition(lambda: self._planning() or not (self.menu_visible() or self.help))),
         ])
 
+    def _pane_title(self) -> Fragments:
+        if self.root.split is None:
+            return []
+        color = "class:accent.bold" if self.root.active is self else "class:dim"
+        if self is self.root:
+            return [("", "── "), (color, "Main"), ("", " ")]
+        main = self.root.host
+        state = "running" if main.busy else "idle"
+        return [("", "── "), (color, "Side"), ("class:dim", f" · read-only · Main {state} ")]
+
     def _planning(self) -> bool:
         return getattr(self.host, "plan_mode", False)
 
     def _width(self) -> int:
         try:
-            return self.app.output.get_size().columns
+            width = self.app.output.get_size().columns
+            if self._wide():
+                return (width - 1) // 2 if self is self.root else width // 2
+            return width
         except Exception:  # noqa: BLE001
             return 80
 
@@ -1568,6 +1669,8 @@ class InputArea:
             return [("class:prompt.shell", "! shell"),
                     ("class:dim", " · the model sees the output · !! keeps it private")]
         if self.host.busy:
+            if self is not self.root:
+                return [("class:dim", "esc to stop Side")]
             return [("class:dim", "enter queues a message")]
         return [("class:dim", "? for shortcuts")]
 

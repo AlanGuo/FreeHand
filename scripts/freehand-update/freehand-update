@@ -48,7 +48,7 @@ def update():
             run("uv", "sync", "--locked", "--python", "3.12", "--extra", "dev", "--no-editable",
                 "--reinstall-package", "freehand-ai")
             run(".venv/bin/freehand", "--version")
-            for name in ("selection", "check", "input_copy", "scrollbar", "previews", "formulas"):
+            for name in ("selection", "check", "input_copy", "scrollbar", "previews", "formulas", "side"):
                 run(".venv/bin/python", "-IB", f"scripts/freehand-update/{name}.py")
             if Path(".git/MERGE_HEAD").exists():
                 run("git", "-c", "user.email=727863+AlanGuo@users.noreply.github.com", "commit", "-m",
@@ -72,7 +72,7 @@ def update():
                 "--constraints", "../constraints.txt", ".")
         finally:
             stamp.unlink()
-        print(f"FreeHand personal v{number} ({head[:12]}) 已安装，六项自检通过。请重启 FreeHand。")
+        print(f"FreeHand personal v{number} ({head[:12]}) 已安装，七项自检通过。请重启 FreeHand。")
 
 
 if __name__ == "__main__":

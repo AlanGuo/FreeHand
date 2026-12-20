@@ -1,0 +1,33 @@
+"""Verify the installed split view and Side sandbox without making model requests."""
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
+from rich.console import Console
+
+from freehand import session, tui, ui
+
+with (TemporaryDirectory() as tmp, patch.dict(os.environ, FREEHAND_HOME=str(Path(tmp) / "home")),
+      create_pipe_input() as pipe):
+    project = Path(tmp).resolve() / "project"
+    project.mkdir()
+    main = ui.Interactive(session.create(project, interactive=True), project,
+                          console=Console(file=tui.ScreenLog()), pt_input=pipe, pt_output=DummyOutput())
+    main.prompt = main.make_prompt()
+    main.agent.add_user_context("main snapshot")
+    main.handle("/side")
+    side = main.side
+    assert side and main.prompt.active is side.prompt and main.prompt.split is not None
+    assert side.agent.h != main.agent.h and "main snapshot" in str(side.agent.items)
+    main.agent.add_user_context("new context")
+    assert "new context" not in str(side.agent.items)
+    side.handle("/side sync")
+    assert "new context" in str(side.agent.items)
+    result = side.agent.tool_bash({"command": "echo ok; touch blocked"}, 1)
+    assert "ok" in result and not (project / "blocked").exists(), result
+    side.handle("/side close")
+    assert main.side is None and main.prompt.active is main.prompt and not side.dir.exists()
+    print("Side OK")

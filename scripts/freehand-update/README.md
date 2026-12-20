@@ -19,6 +19,13 @@ children under the Git root (or current working directory outside Git). Project-
 External paths, network services, existing processes, hooks and manual `!` commands remain outside this protection.
 If sandbox-exec is missing, Plan is unavailable. A sandbox launch failure never retries without protection.
 
+## Side (macOS full-screen CLI)
+
+After the first Main message, use `/side` or `/side QUESTION` for a temporary project-read-only chat.
+Alt+S switches panes. Below 96 columns only the focused pane is visible. Esc on an empty idle Side hides it.
+Use `/side sync` for new Main text and tool activity. Use `/side close` to discard Side.
+Side has separate usage and does not send its replies back to Main. See [PERSONAL.md](../../PERSONAL.md).
+
 ## Install on macOS
 
 Use Git, Python 3, uv and GitHub CLI authenticated for AlanGuo/FreeHand. From a personal checkout run

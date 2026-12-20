@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich import box
 from rich._loop import loop_first
@@ -48,6 +48,9 @@ from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, pl
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
 
+if TYPE_CHECKING:
+    from freehand.side import Side
+
 EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model whose levels are not known
 # the commands as /help groups them; the `/` menu lists them in this order
 COMMAND_GROUPS = [
@@ -55,6 +58,7 @@ COMMAND_GROUPS = [
         "/diff": "file changes since your last message (/diff all: since the first; /diff PATH: one file)",
         "/undo": "put the files back as they were before your last message",
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
+        "/side": "open a read-only side chat (alt+s switches panes, /side sync or /side close)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
         "/plan": "toggle Plan mode (macOS, project read-only for model commands)",
         "/context": "open the model's editable transcript in $EDITOR",
@@ -1307,7 +1311,7 @@ def said_item(provider: str, text: str) -> dict[str, Any] | None:
 
 
 SANDBOX = "/usr/bin/sandbox-exec"
-PLAN_PROFILE = '(version 1)(allow default)(deny file-write* (subpath (param "PROJECT")))'
+PROJECT_PROFILE = '(version 1)(allow default)(deny file-write* (subpath (param "PROJECT")))'
 
 
 @contextlib.contextmanager
@@ -1315,7 +1319,7 @@ def plan_turn(agent: Agent):
     """Scope both the instruction and the sandbox to this CLI turn, including follow-up tool calls."""
     root = session.project_key(Path(agent.cfg["workdir"]))
     prompt, prefix = agent.prompt, agent.bash_prefix
-    agent.bash_prefix = [SANDBOX, "-D", f"PROJECT={root}", "-p", PLAN_PROFILE, *prefix]
+    agent.bash_prefix = [SANDBOX, "-D", f"PROJECT={root}", "-p", PROJECT_PROFILE, *prefix]
     agent.prompt += (
         "\n\nPlan mode: propose a plan. The project is read-only. Do not implement changes. "
         "Resolve what you can by exploring the project first. Ask clarifying questions when important decisions "
@@ -1353,6 +1357,9 @@ class Interactive:
             console = Console(file=self.log, force_terminal=True, color_system=probe.color_system,  # type: ignore[arg-type]
                               width=probe.width, highlight=False)
             self.logc = tui.LogConsole(console, self.log)   # keeps every print, to draw the log again
+        elif console is not None and isinstance(console.file, tui.ScreenLog):
+            self.log = console.file
+            self.logc = tui.LogConsole(console, self.log)
         self.c = console or Console(highlight=False)
         settings = session.load_settings()
         self.renderer = Renderer(self.c, thinking=str(settings.get("show_thinking", "titles")), draw_spinner=False,
@@ -1365,6 +1372,7 @@ class Interactive:
         self.pt_input, self.pt_output = pt_input, pt_output
         self.prompt: tui.InputArea | None = None
         self.worker: threading.Thread | None = None
+        self.side: Side | None = None
         self.plan_mode = False
         self.busy = False
         self.stopping = False
@@ -1395,6 +1403,7 @@ class Interactive:
             self.prefill = first
 
     def open(self, session_dir: Path) -> None:
+        self.close_side()
         self.dir = session_dir
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
@@ -1476,6 +1485,8 @@ class Interactive:
             self.renderer.set_theme(name)
             if self.logc:
                 self.logc.redraw_from(0, preserve_view=True)
+        if self.side:
+            self.side.apply_theme(name)
         if self.prompt:
             self.prompt.app.style = self.style
         for question in list(tui._questions):
@@ -1746,6 +1757,7 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            self.close_side()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
@@ -1850,6 +1862,41 @@ class Interactive:
             labels.append(f"{short_path(path)} · {size_text(len(data))}")
         return text, images, labels, problems
 
+    def close_side(self) -> None:
+        if self.side:
+            self.prompt.hide_side(close=True)
+            self.side.dispose()
+            self.side = None
+
+    def side_command(self, arg: str) -> None:
+        if arg == "close":
+            self.close_side()
+            return
+        if self.log is None or self.prompt is None:
+            self.say("Side requires the full-screen CLI.", "warn")
+            return
+        if not self.side:
+            if arg == "sync":
+                self.flash("Open a side chat with /side first")
+                return
+            if not self.agent.items:
+                self.flash("Send a main message before opening Side")
+                return
+            if sys.platform != "darwin" or not os.access(SANDBOX, os.X_OK):
+                self.flash("Side requires macOS sandbox-exec")
+                return
+            from freehand.side import Side
+            try:
+                self.side = Side(self)
+            except (OSError, ValueError, RuntimeError) as exc:
+                self.flash(f"Cannot open Side: {exc}")
+                return
+        self.prompt.show_side(self.side.prompt)
+        if arg == "sync":
+            self.side.sync_main()
+        elif arg:
+            self.side.ask_side(arg, source=self)
+
     def handle(self, text: str) -> str | None:
         stripped = text.strip()
         literal = bool(text[:1].isspace())
@@ -1857,6 +1904,9 @@ class Interactive:
             self.shell(stripped)
             return None
         cmd = stripped.split()[0] if stripped and not literal else ""
+        if cmd == "/side":
+            self.side_command(stripped[5:].strip())
+            return None
         if cmd in ALIASES:
             stripped = ALIASES[cmd] + stripped[len(cmd):]
             cmd = ALIASES[cmd]

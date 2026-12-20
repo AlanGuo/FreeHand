@@ -1,0 +1,120 @@
+"""Full-screen Side integration tests, without an external model or terminal."""
+import sys
+import threading
+
+import pytest
+from prompt_toolkit.data_structures import Size
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
+from rich.console import Console
+
+from fakes import FakeResponses, call, say
+from freehand import session, tui, ui
+from repl_driver import wait_until
+
+pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS project sandbox")
+
+
+class Screen(DummyOutput):
+    width = 120
+
+    def get_size(self):
+        return Size(rows=32, columns=self.width)
+
+
+def test_side_live(tmp_path, monkeypatch):
+    release = threading.Event()
+
+    def hold(request):
+        release.wait(15)
+        return [say("main completed")]
+
+    srv = FakeResponses([hold, [call("bash", 1, command="echo hello; touch blocked")], [say("side completed")],
+                         [say("second answer")], [say("after sync")], [say("main followup")]])
+    try:
+        monkeypatch.setenv("OPENAI_API_KEY", "local-test")
+        session.save_setting("api_base", srv.url)
+        project = tmp_path / "project"
+        project.mkdir()
+        d = session.create(project, interactive=True)
+        output = Screen()
+        with create_pipe_input() as pipe:
+            app = ui.Interactive(d, project, console=Console(file=tui.ScreenLog(), width=120),
+                                 pt_input=pipe, pt_output=output)
+            thread = threading.Thread(target=app.run, daemon=True)
+            thread.start()
+
+            def until(test):
+                wait_until(test, timeout=5, what="side UI")
+
+            def send(text):
+                pipe.send_text(text + "\r")
+
+            try:
+                until(lambda: app.prompt and app.prompt.app.is_running)
+                send("main task")
+                until(lambda: len(srv.requests) == 1)
+                send("/side why")
+                until(lambda: app.side and app.side.turns_started and not app.side.busy)
+                side = app.side
+                assert app.busy and app.prompt.active is side.prompt
+                assert "main task" in str(srv.requests[1]["input"])
+                assert "why" in str(srv.requests[1]["input"])
+                assert "reference" in srv.requests[1]["instructions"]
+                assert "hello" in str(srv.requests[2]["input"]) and not (project / "blocked").exists()
+                assert "side completed" in str(side.agent.items)
+                until(lambda: 50 < side.log.width < 65 and 50 < app.log.width < 65)
+                def screen():
+                    view = app.prompt.app.renderer.last_rendered_screen
+                    return "\n".join("".join(view.data_buffer[y][x].char for x in range(output.width))
+                                     for y in range(view.height))
+
+                until(lambda: "Main running" in screen() and "side completed" in screen())
+                assert "why" not in str(app.prompt.buffer.history.get_strings())
+                pipe.send_text("\x1b[<0;4;2M\x1b[<0;4;2m")
+                until(lambda: app.prompt.active is app.prompt)
+                pipe.send_text("\x1b[<0;72;2M\x1b[<0;72;2m")
+                until(lambda: app.prompt.active is side.prompt)
+                pipe.send_text("right\x1bsleft")
+                until(lambda: app.prompt.buffer.text == "left")
+                assert side.prompt.buffer.text == "right"
+                pipe.send_text("\x1bs\r")
+                until(lambda: side.turns_started == 2 and not side.busy)
+                assert "side completed" in str(srv.requests[3]["input"])
+                release.set()
+                until(lambda: not app.busy)
+                assert "side completed" not in str(app.agent.items)
+                assert "main completed" not in str(side.agent.items)
+                send("/side sync")
+                until(lambda: "main completed" in str(side.agent.items))
+                send("follow up")
+                until(lambda: side.turns_started == 3 and not side.busy)
+                assert "main completed" in str(srv.requests[4]["input"])
+                output.width = 70
+                until(lambda: side.log.width == 69)
+                pipe.send_text("\x1bs")
+                until(lambda: app.log.width == 69)
+                pipe.send_text("\x1bs")
+                until(lambda: app.prompt.active is side.prompt)
+                pipe.send_text("\x1b")
+                until(lambda: app.prompt.split is None)
+                assert app.side is side and app.prompt.buffer.text == "left"
+                output.width = 120
+                pipe.send_text("\x1bs")
+                until(lambda: app.prompt.active is side.prompt)
+                send("/side close")
+                until(lambda: app.side is None)
+                assert not side.dir.exists()
+                assert app.prompt.buffer.text == "left"
+                send(" again")
+                until(lambda: app.turns_started == 2 and not app.busy)
+                assert "left again" in str(srv.requests[5]["input"])
+                assert "side completed" not in str(srv.requests[5]["input"])
+                assert "why" not in (d / "transcript.json").read_text()
+            finally:
+                release.set()
+                if app.prompt and app.prompt.app.is_running:
+                    app.prompt.app.loop.call_soon_threadsafe(lambda: app.prompt.app.exit(exception=EOFError()))
+                thread.join(5)
+    finally:
+        srv.close()

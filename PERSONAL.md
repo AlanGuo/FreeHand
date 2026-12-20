@@ -20,6 +20,25 @@
 | Plan | Shift+Tab 或 `/plan` 手动切换。底栏常驻 Plan，菜单、帮助和临时提示均保留标识 | [交互与权限](tests/test_plan_personal.py) |
 | 个人版号 | 启动横幅显示上游版本和个人构建号，升级日志另列提交号 | [横幅](tests/test_terminal.py) |
 
+### Side 分屏对话
+
+在 macOS 全屏 CLI 的主会话发出第一条消息后，即使主任务仍在运行，也可以打开 Side。
+
+| 操作 | 行为 |
+| --- | --- |
+| `/side` 或 `/side 问题` | 打开右侧临时会话并聚焦，可同时发送第一个问题 |
+| Alt+S | 打开或切换焦点。宽度不足 96 列时一次显示一侧，恢复宽度后重新分屏 |
+| 点击对话或输入框 | 切换焦点。两侧的草稿、选区、滚动位置和上下文用量各自独立 |
+| Esc | Side 运行中停止该侧回答。空闲且输入为空时隐藏，重开后可继续讨论 |
+| `/side sync` | Side 空闲时手动引入主会话新增的文字和工具活动。不会自动请求模型 |
+| `/side close` | 停止并丢弃 Side，主窗口恢复全宽。切换主会话或退出 CLI 也会关闭 Side |
+
+Side 继承打开时主会话已有的上下文、模型和推理等级。尚未写入历史的流式片段不在快照内。
+后续讨论不会写回主会话。Side 独立消耗模型额度，临时会话不提供恢复功能。
+主会话压缩或改写历史后，同步可能重新引入整段可见文本。需要获得更新后的图片时请新开 Side。
+Side 的 Bash 限制项目和主会话目录写入。两侧仍读取同一份工作区文件，外部服务和用户钩子不受此限制。
+验证见[分屏测试](tests/test_side_personal.py)及[安装自检](scripts/freehand-update/side.py)。
+
 ### 使用边界
 
 - **图片**　Ghostty 和 Rex 可用 Kitty 图形协议。Orca 取决于终端能力及配置。
@@ -40,7 +59,7 @@
 | v0.1.6 发布提交 `e4bfb39` | v8 `0e7ab3a` | 发布提交已在分支历史中。已安装包六组自检全部通过 |
 | v0.1.6 后的 main `deb5893` | v8 加 4 个上游提交 | 仅在临时副本试合并。无文本冲突，六组自检和 158 项定向测试通过，未安装 |
 
-六组自检指上表前六个脚本。其中 `check.py` 还覆盖 Plan 的只读限制、卡片和底栏。
+v8 的六组自检指上表前六个脚本。v10 起另加 Side 自检。其中 `check.py` 还覆盖 Plan 的只读限制、卡片和底栏。
 158 项测试来自下方列出的六个测试文件。结果仅适用于表中提交和测试环境，
 不代表对每个终端的真机验证，也不覆盖完整 Web 和桌面端。
 
@@ -51,6 +70,7 @@
 
 | 个人版 | 提交 | 变化 |
 | --- | --- | --- |
+| v10 | Side | 新增独立的只读分屏会话、手动同步和安装自检 |
 | v9 | 仅文档 | 新增中文维护记录和兼容性检查步骤，运行代码与 v8 相同 |
 | v8 | `0e7ab3a` | 合入官方 v0.1.6 发布提交 `e4bfb39` |
 | v7 | `489e8b0` | Plan 引导模型先探索项目，再就关键疑问直接提问 |
@@ -78,7 +98,7 @@ Plan 只读保护和计划卡片。相关提交可用 `git log --first-parent --
 
 首次安装见[安装说明](scripts/freehand-update/README.md)。日常运行 `freehand-update`，成功后重启 CLI。
 [升级脚本](scripts/freehand-update/freehand-update) 在专用目录同步 fork，再合并微软的 **main**，
-因此可能包含最新发布标签之后的提交。它先用 Python 3.12 和锁定依赖完成六组自检，
+因此可能包含最新发布标签之后的提交。它先用 Python 3.12 和锁定依赖完成七组自检，
 有新合并时推送到 fork 的 `personal`，最后安装本机工具。不会自动改写本文或运行 158 项测试。
 
 **只检查兼容性时**，在独立副本中试合并，避免运行会推送和安装的升级命令。
@@ -97,11 +117,11 @@ Plan 只读保护和计划卡片。相关提交可用 `git log --first-parent --
   git rev-parse HEAD 'FETCH_HEAD^{commit}'
   git merge --no-commit --no-ff FETCH_HEAD
   uv sync --locked --python 3.12 --extra dev --no-editable
-  for check in selection check input_copy scrollbar previews formulas; do
+  for check in selection check input_copy scrollbar previews formulas side; do
     .venv/bin/python -IB "scripts/freehand-update/$check.py"
   done
   env -u NO_COLOR .venv/bin/python -m pytest -q tests/test_plan_personal.py tests/test_tui.py \
-    tests/test_tui_fixes.py tests/test_terminal.py tests/test_terminal_theme.py tests/test_retry.py
+    tests/test_tui_fixes.py tests/test_terminal.py tests/test_terminal_theme.py tests/test_retry.py tests/test_side_personal.py
 )
 ```
 
