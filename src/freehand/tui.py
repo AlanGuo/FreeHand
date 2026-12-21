@@ -34,6 +34,7 @@ from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, VSplit, 
 from prompt_toolkit.layout.containers import DynamicContainer
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl, UIContent, UIControl
 from prompt_toolkit.layout.dimension import Dimension
+from prompt_toolkit.layout.mouse_handlers import MouseHandlers
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from prompt_toolkit.layout.processors import (
     AfterInput,
@@ -929,6 +930,80 @@ class ImagePreviews:
         out.flush()
 
 
+class SideDivider:
+    """Capture terminal cell coordinates across both panes until the left button is released."""
+
+    MIN_WIDTH = 40
+
+    def __init__(self, root: InputArea) -> None:
+        self.root = root
+        self.ratio = 0.5
+        self.saved: MouseHandlers | None = None
+        self.pressed: tuple[int, int] | None = None
+        self.last_click: tuple[float, int, int] | None = None
+        self.window = Window(width=1, char="│", style=lambda: "class:accent" if self.saved else "class:rule")
+
+    def left(self, columns: int) -> int:
+        available = columns - 1
+        width = int(available * self.ratio) if self.ratio == 0.5 else round(available * self.ratio)
+        return max(self.MIN_WIDTH, min(width, available - self.MIN_WIDTH))
+
+    def bind(self, app: Application[Any]) -> None:
+        # Each redraw replaces the mouse map. Bind to the screen, before controls translate cells to characters.
+        if not self.root._wide() or not mouse_capture[0]:
+            self.saved = self.pressed = self.last_click = None
+            return
+        size = app.output.get_size()
+        x = self.left(size.columns)
+        handlers = app.renderer.mouse_handlers
+        handlers.set_mouse_handler_for_range(x, x + 1, 0, size.rows, self.mouse)
+        if self.saved is not None:
+            self.capture()
+
+    def capture(self) -> None:
+        app = self.root.app
+        size = app.output.get_size()
+        self.saved = app.renderer.mouse_handlers
+        app.renderer.mouse_handlers = MouseHandlers()
+        app.renderer.mouse_handlers.set_mouse_handler_for_range(0, size.columns, 0, size.rows, self.mouse)
+
+    def release(self) -> None:
+        if self.saved is not None:
+            self.root.app.renderer.mouse_handlers = self.saved
+        self.saved = self.pressed = None
+
+    def mouse(self, event: MouseEvent) -> Any:
+        x, y = event.position.x, event.position.y
+        kind = event.event_type
+        if kind == MouseEventType.MOUSE_DOWN and self.saved is not None:
+            # A release outside the terminal can be lost. Let the next click reach its actual pane.
+            self.release()
+            self.last_click = None
+            handler = self.root.app.renderer.mouse_handlers.mouse_handlers[y][x]
+            return handler(event)
+        if kind == MouseEventType.MOUSE_DOWN and event.button == MouseButton.LEFT:
+            self.pressed = (x, y)
+            self.capture()
+        elif self.saved is None:
+            return NotImplemented
+        elif kind == MouseEventType.MOUSE_UP or (kind == MouseEventType.MOUSE_MOVE and event.button == MouseButton.LEFT):
+            if self.pressed is None or x != self.pressed[0]:
+                self.pressed = self.last_click = None
+                available = self.root.app.output.get_size().columns - 1
+                self.ratio = max(self.MIN_WIDTH, min(x, available - self.MIN_WIDTH)) / available
+            if kind == MouseEventType.MOUSE_UP:
+                if self.pressed == (x, y):
+                    now = time.monotonic()
+                    if self.last_click and self.last_click[1:] == (x, y) and now - self.last_click[0] < 0.4:
+                        self.ratio, self.last_click = 0.5, None
+                    else:
+                        self.last_click = (now, x, y)
+                self.release()
+        else:
+            return NotImplemented
+        return None
+
+
 class InputArea:
     """One Application, run once per message: `read()` returns the text when Enter sends it."""
 
@@ -986,6 +1061,9 @@ class InputArea:
             log.on_copy = copied
         if parent:
             return
+        self.divider = SideDivider(self)
+        if log is not None:
+            self.app.after_render += self.divider.bind
         self.app.ttimeoutlen = 0.1            # a lone Esc acts at once; Esc then Enter still adds a line
         self.app.timeoutlen = 0.15            # (Esc is also the start of Esc-Enter: wait for that only briefly)
         threading.Thread(target=self._animate, daemon=True).start()
@@ -1005,12 +1083,12 @@ class InputArea:
 
     def show_side(self, side: InputArea) -> None:
         self.companion = side
-        self.split = VSplit([HSplit([self.pane], width=self._width),
-                             Window(width=1, char="│", style="class:rule"), side.pane])
+        self.split = VSplit([HSplit([self.pane], width=self._width), self.divider.window, side.pane])
         side.focus()
 
     def hide_side(self, *, close: bool = False) -> None:
         self.focus()
+        self.divider.release()
         self.split = None
         if close and self.companion:
             preview = self.companion.previews
@@ -1639,7 +1717,8 @@ class InputArea:
         try:
             width = self.app.output.get_size().columns
             if self._wide():
-                return (width - 1) // 2 if self is self.root else width // 2
+                left = self.root.divider.left(width)
+                return left if self is self.root else width - 1 - left
             return width
         except Exception:  # noqa: BLE001
             return 80

@@ -70,6 +70,27 @@ def test_side_live(tmp_path, monkeypatch):
                                      for y in range(view.height))
 
                 until(lambda: "Main running" in screen() and "side completed" in screen())
+                # SGR coordinates are one-based. Drag across the log and input, including a redraw mid-drag.
+                divider = app.prompt.divider
+                pipe.send_text("\x1b[<0;60;2M\x1b[<32;76;30M")
+                until(lambda: divider.saved is not None and app.log.width == 74 and side.log.width == 43)
+                assert screen().splitlines()[1][75] == "│"
+                pipe.send_text("\x1b[<32;1;3M")
+                until(lambda: app.log.width == 39 and side.log.width == 78)
+                pipe.send_text("\x1b[<32;120;3M")
+                until(lambda: side.log.width == 39 and app.log.width == 78)
+                pipe.send_text("\x1b[<0;73;4m")
+                until(lambda: divider.saved is None and app.log.width == 71 and side.log.width == 46)
+                assert app.prompt.active is side.prompt and app.log.sel is None and side.log.sel is None
+                output.width = 160
+                until(lambda: app.log.width == 95 and side.log.width == 62)
+                output.width = 70
+                until(lambda: side.log.width == 69)
+                output.width = 120
+                until(lambda: app.log.width == 71 and side.log.width == 46)
+                pipe.send_text("\x1b[<0;73;2M\x1b[<0;73;2m" * 2)
+                until(lambda: app.log.width == 58 and side.log.width == 59)
+                assert app.prompt.active is side.prompt
                 assert "why" not in str(app.prompt.buffer.history.get_strings())
                 pipe.send_text("\x1b[<0;4;2M\x1b[<0;4;2m")
                 until(lambda: app.prompt.active is app.prompt)
@@ -90,6 +111,8 @@ def test_side_live(tmp_path, monkeypatch):
                 send("follow up")
                 until(lambda: side.turns_started == 3 and not side.busy)
                 assert "main completed" in str(srv.requests[4]["input"])
+                pipe.send_text("\x1b[<0;60;2M\x1b[<32;70;2M\x1b[<0;70;2m")
+                until(lambda: app.log.width == 68 and side.log.width == 49)
                 output.width = 70
                 until(lambda: side.log.width == 69)
                 pipe.send_text("\x1bs")
@@ -102,6 +125,7 @@ def test_side_live(tmp_path, monkeypatch):
                 output.width = 120
                 pipe.send_text("\x1bs")
                 until(lambda: app.prompt.active is side.prompt)
+                until(lambda: app.log.width == 68 and side.log.width == 49)
                 send("/side close")
                 until(lambda: app.side is None)
                 assert not side.dir.exists()
