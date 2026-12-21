@@ -65,6 +65,8 @@ def expression(source: str) -> str:
         cmd = token[1:]
         if cmd in ("frac", "dfrac", "tfrac"):
             return grouped(argument()) + "/" + grouped(argument())
+        if cmd == "boxed":
+            return "【" + argument() + "】"
         if cmd == "sqrt":
             if (value := argument()) == "[":
                 raise ValueError
@@ -100,7 +102,7 @@ def render(body: str) -> str:
 # Bound lookahead so an unclosed bracket cannot hold the rest of a streamed response.
 MAX_ROWS = 32
 DISPLAY = {r"\[": r"\]", "$$": "$$", "[": "]"}
-MATH_HINT = re.compile(r"[_^]\{|\\(?:mid|cap|cup|frac|sqrt|sum|geq|leq)\b")
+MATH_HINT = re.compile(r"[_^]\{|\\(?:boxed|mid|cap|cup|frac|sqrt|sum|geq|leq)\b")
 
 
 def display_start(line: str) -> str:
@@ -170,11 +172,37 @@ def normalize_displays(source: str) -> str:
     return "\n".join(out)
 
 
+BOXED = re.compile(r"\\boxed[ \t]*\{")
+
+
+def boxed_end(source: str, start: int, limit: int) -> int | None:
+    """Find the matching brace, including nested arguments and escaped literal braces."""
+    match = BOXED.match(source, start, limit)
+    if not match:
+        return None
+    depth, pos = 1, match.end()
+    while pos < limit:
+        char = source[pos]
+        pos += 1
+        if char == "\\":
+            pos += 1
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if not depth:
+                return pos
+    return None
+
+
 def formula(state: StateInline, silent: bool) -> bool:
     """Read math before Markdown consumes backslashes, underscores and double backslashes."""
     src, start = state.src, state.pos
     opening = src[start:start + 2]
-    if aligned := ALIGNED.match(src, start, state.posMax):
+    if box_end := boxed_end(src, start, state.posMax):
+        body = src[start:box_end]
+        state.pos = box_end
+    elif aligned := ALIGNED.match(src, start, state.posMax):
         body = aligned[0]
         state.pos = aligned.end()
     else:
@@ -196,16 +224,24 @@ def formula(state: StateInline, silent: bool) -> bool:
                 return False
         state.pos = end + len(closing)
     if not silent:
+        stripped = body.strip()
+        boxed = boxed_end(stripped, 0, len(stripped)) == len(stripped)
         try:
-            text = render(body)
-            if text == body and "\\" in text:
-                text = src[start:state.pos]
+            text = render(stripped[stripped.index("{") + 1:-1] if boxed else body)
+            if not text or (text == body and "\\" in text):
+                raise ValueError
         except (ValueError, StopIteration, RecursionError):
+            boxed = False
             text = src[start:state.pos]
-        display = opening not in (r"\(", "$")
+        if boxed:
+            before = src[src.rfind("\n", 0, start) + 1:start]
+            after = src[state.pos:state.posMax].partition("\n")[0]
+            if before.strip() or after.strip():
+                text, boxed = "【" + text + "】", False
+        display = boxed or opening not in (r"\(", "$")
         if display and state.tokens and not state.pending and state.tokens[-1].type == "softbreak":
             state.tokens[-1].type = "hardbreak"
-        state.push("text", "", 0).content = text
+        state.push("boxed" if boxed else "text", "", 0).content = text
         if display and state.pos < state.posMax and src[state.pos] == "\n":
             state.push("hardbreak", "br", 0)
             state.pos += 1

@@ -16,7 +16,7 @@
 | 输入框复制 | 全屏模式下用鼠标选中草稿，松开即复制 | [复制](scripts/freehand-update/input_copy.py) |
 | 滚动条 | 向上回看时显示低对比度滚动条，保留新消息提示，回到底部隐藏 | [滚动](scripts/freehand-update/scrollbar.py) |
 | 图片预览 | Ctrl+V 粘贴截图或 Finder 图片文件。优先读取图片原件，缩略图与草稿之间留一行 | [预览](scripts/freehand-update/previews.py) |
-| 公式 | 常见 LaTeX 公式转为可复制的 Unicode，支持跨行公式，未知命令保留原文 | [公式](scripts/freehand-update/formulas.py) |
+| 公式 | 常见 LaTeX 公式转为可复制的 Unicode，支持跨行公式和结论框，未知命令保留原文 | [公式](scripts/freehand-update/formulas.py) |
 | Plan | Shift+Tab 或 `/plan` 手动切换。底栏常驻 Plan，菜单、帮助和临时提示均保留标识 | [交互与权限](tests/test_plan_personal.py) |
 | Side | 主任务运行时用 `/side 问题` 开启独立对话，Alt+S 切换焦点 | [分屏测试](tests/test_side_personal.py) |
 | 个人版号 | 启动横幅显示上游版本和个人构建号，升级日志另列提交号 | [横幅](tests/test_terminal.py) |
@@ -45,7 +45,8 @@ Side 的 Bash 限制项目和主会话目录写入。两侧仍读取同一份工
 - **图片**　Ghostty 和 Rex 可用 Kitty 图形协议。Orca 取决于终端能力及配置。
   不支持该协议时使用字符预览。Cmd+V 由终端处理文本。Finder 文件引用另有[剪贴板测试](tests/test_tui.py)。
 - **公式**　支持常见符号、分数、根式、上下标和对齐行。无法完整表示的下标会显示为 `R_5D` 等文本。
-  不提供完整 TeX 排版。
+  独立成行的 `\boxed{…}` 会按终端宽度换行并加框，选中复制时只取内容。行内显示为 `【…】`。
+  支持直接书写或放在常见公式定界符中。代码示例保留原文。CLI 不提供完整 TeX 排版。
 - **Plan**　模型先查项目，关键需求仍不清楚时可直接提问。自然语言回答即可。
   模型用独立成行的 `<proposed_plan>` 和 `</proposed_plan>` 包住最终方案时，CLI 显示计划卡片。
   没有执行菜单。聊天内容不会解除只读。确认后先手动切回 Agent，再发送执行请求。重启默认回到 Agent。
@@ -72,6 +73,7 @@ v8 的 158 项测试来自下方命令中的前六个测试文件。结果仅适
 
 | 个人版 | 提交 | 变化 |
 | --- | --- | --- |
+| v12 | 公式 | 新增 `\boxed{…}`，覆盖中英混排、窄屏重排、复制和行内显示 |
 | v11 | 上游 `7baf3e5` | 合入上游 9 个提交，保留状态行、技能补全和个人版底栏 |
 | v10 | `ad79cd2` | 新增独立的只读分屏会话、手动同步和安装自检 |
 | v9 | 仅文档 | 新增中文维护记录和兼容性检查步骤，运行代码与 v8 相同 |

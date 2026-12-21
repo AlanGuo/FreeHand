@@ -6,6 +6,7 @@ The personal branch includes wide-character mouse selection, Shift+Up/Down reaso
 copy on mouse release in the message input, a muted scrollback bar, image previews with Ctrl+V, and
 selectable Unicode math in CLI replies. Use `$...$` or `\(...\)` for inline math and `$$...$$` or `\[...\]` for
 display math. Common symbols, fractions, roots, scripts and aligned rows are supported.
+Standalone `\boxed{…}` wraps within a selectable Unicode frame. Inline boxes use `【…】`.
 Standalone bracketed formulas with TeX cues can span blank lines after pasting.
 Unknown commands stay visible. Code spans and fenced blocks stay literal.
 

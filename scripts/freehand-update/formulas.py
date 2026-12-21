@@ -73,3 +73,33 @@ assert render("[x](https://example.com)") == "x (https://example.com)"
 assert render("~~~text\n[ x_{1} \\mid y ]\n~~~") == r"[ x_{1} \mid y ]"
 assert render(r"[$x_{1}$]") == "[x₁]"
 assert render(r"$$\unknown{x}$$") == r"$$\unknown{x}$$"
+
+value = "不适合 Momentum ≠ 适合 Defensive"
+boxed = r"\boxed{" + value + "}"
+rule = "─" * (tui.get_cwidth(value) + 2)
+frame = f"┌{rule}┐\n│ {value} │\n└{rule}┘"
+for left, right in [("", ""), ("$", "$"), ("$$", "$$"), (r"\[", r"\]"), (r"\(", r"\)")]:
+    assert render(left + boxed + right) == frame
+assert render(r"$\boxed{\text{不适合 Momentum}\neq\text{适合 Defensive}}$") == frame
+assert streamed("说明\n" + boxed + "\n后文") == "说明\n" + frame + "\n后文"
+assert render(r"$x=\boxed{42}$") == "x = 【42】"
+assert render(r"结论是 $\boxed{42}$。") == "结论是 【42】。"
+assert render(r"\boxed{\frac{1}{2}}") == "┌─────┐\n│ 1/2 │\n└─────┘"
+assert render(r"\boxed{未完成") == r"\boxed{未完成"
+assert render("`" + boxed + "`") == render("~~~tex\n" + boxed + "\n~~~") == boxed
+
+log = tui.ScreenLog()
+console = Console(file=log, force_terminal=False, width=64, highlight=False, color_system=None)
+history = tui.LogConsole(console, log)
+renderer = ui.Renderer(console, live=True, draw_spinner=False)
+renderer.write(boxed, "text")
+renderer.close_line()
+for width in (64, 24, 16, 12, 54):
+    history.reflow(width)
+    log.view(60)
+    rows = [log.plain(i) for i in range(len(log.lines) - 1)]
+    assert rows[0].endswith("┐") and rows[-1].endswith("┘"), rows
+    assert len(set(map(tui.get_cwidth, rows))) == 1 and tui.get_cwidth(rows[0]) <= width, rows
+    log.press(0, 0)
+    log.drag(len(rows) - 1, width - 1)
+    assert log.selected() == value, repr(log.selected())

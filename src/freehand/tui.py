@@ -76,7 +76,8 @@ GUTTER = re.compile(r"^ (?:[├╰]─ |│ {0,2}|› )")
 # ends (the thread, the › of your message), and the end of a line wrapped to the width, whose text goes on in the
 # next one after a space or inside a word. A copy then takes the text as it was written, not as it was laid out.
 TEXT_START, WRAP_SPACE, WRAP_JOIN = "\u2064", "\u2063", "\u2062"
-MARKS = re.compile("[\u2062\u2063\u2064]")
+BOX_END = "\u2061"  # The right border and its padding are outside the selectable text.
+MARKS = re.compile("[\u2061\u2062\u2063\u2064]")
 LEAD = re.compile(r"\s*[^\w\s]*\s*")              # a wrapped line drawn again before each part
 WORD = re.compile(r"[\w./~:@%+=-]+")                  # what a double click selects
 mouse_capture = [True]                                # off (/mouse): the terminal's own selection works
@@ -203,7 +204,7 @@ class ScreenLog:
         self.lock = threading.RLock()
         self.sel: tuple[Pos, Pos] | None = None   # (the cell the drag started on, the cell it is on), both taken
         self.word = False                      # a double click's word: one cell is a selection too
-        self._parsed: dict[str, tuple[Fragments, int, str | None]] = {}
+        self._parsed: dict[str, tuple[Fragments, int, int, str | None]] = {}
         self.query = ""                        # Ctrl-F: what is searched for, marked wherever it is shown
         self.found: Pos | None = None          # the match moved to last
         self.marks: Callable[[], list[int]] = lambda: []   # the lines your messages start on (LogConsole)
@@ -352,8 +353,8 @@ class ScreenLog:
     def _parse(self, line: str) -> Fragments:
         return self._read(line)[0]
 
-    def _read(self, line: str) -> tuple[Fragments, int, str | None]:
-        """*line* as drawn, the cell its text starts on, and what joins it to the next line when it was wrapped
+    def _read(self, line: str) -> tuple[Fragments, int, int, str | None]:
+        """*line* as drawn, its selectable cell range, and what joins it to the next line when it was wrapped
         there (a space, or nothing inside a word; None at the end of a line of the text)."""
         if line not in self._parsed:
             if len(self._parsed) > 5000:
@@ -361,7 +362,8 @@ class ScreenLog:
             text = OSC.sub("", line.rsplit("\r", 1)[-1])     # prompt_toolkit's ANSI reads no OSC: its words stay
             frags = [(st, t) for st, t, *_ in to_formatted_text(ANSI(text))]
             plain = "".join(t for _, t in frags)
-            end = plain.rstrip()
+            end = plain.partition(BOX_END)[0].rstrip()
+            stop = get_cwidth(MARKS.sub("", end))
             join = " " if end.endswith(WRAP_SPACE) else "" if end.endswith(WRAP_JOIN) else None
             if TEXT_START in plain:
                 start = get_cwidth(MARKS.sub("", plain[:plain.rindex(TEXT_START)]))
@@ -369,13 +371,13 @@ class ScreenLog:
                 mark = GUTTER.match(plain)
                 start = mark.end() if mark else 0
             frags = [(st, MARKS.sub("", t)) for st, t in frags if MARKS.sub("", t)]
-            self._parsed[line] = (frags, start, join)
+            self._parsed[line] = (frags, start, stop, join)
         return self._parsed[line]
 
     def _bounds(self, n: int) -> tuple[int, int]:
         """The cells of log line *n* a selection takes: its text, not what is drawn beside it or after it."""
-        frags, start, _ = self._read(self.lines[n])
-        return start, get_cwidth("".join(t for _, t in frags).rstrip())
+        _, start, stop, _ = self._read(self.lines[n])
+        return start, stop
 
     # ---- selection -------------------------------------------------------------------------------------------- #
     def _ordered(self) -> tuple[Pos, Pos] | None:
@@ -431,9 +433,12 @@ class ScreenLog:
         join: str | None = None
         lead = ""                                      # what the line that was wrapped starts with: a quote's ▌
         for n, line in enumerate(lines, sel[0][0]):
-            frags, start, wrapped = self._read(line)
+            frags, start, stop, wrapped = self._read(line)
+            if BOX_END in line and start == stop:
+                continue
             start = max(sel[0][1] if n == sel[0][0] else 0, start)
-            text = cells("".join(t for _, t in frags), start, sel[1][1] if n == sel[1][0] else 10**6).rstrip()
+            end = min(stop, sel[1][1]) if n == sel[1][0] else stop
+            text = cells("".join(t for _, t in frags), start, end).rstrip()
             if join is not None and out:               # the line before was wrapped here: the text goes on
                 if lead.strip() and text.startswith(lead):
                     text = text[len(lead):]

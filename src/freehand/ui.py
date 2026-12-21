@@ -32,6 +32,8 @@ from rich.markdown import (
     HorizontalRule,
     ListItem,
     Markdown,
+    MarkdownElement,
+    Paragraph,
     TableElement,
 )
 from rich.padding import Padding
@@ -363,14 +365,61 @@ class _Rule(HorizontalRule):
         yield Text("---", style="markdown.hr")
 
 
+class _Boxed(MarkdownElement):
+    new_line = False
+
+    def on_text(self, context: Any, text: str) -> None:
+        parent = context.stack.top
+        if isinstance(parent, _Paragraph):
+            parent.add_box(text)
+        else:
+            context.on_text("【" + text + "】", "text")
+
+
+class _Paragraph(Paragraph):
+    def __init__(self, justify: Any) -> None:
+        super().__init__(justify)
+        self.parts: list[Text | str] = []
+
+    def add_box(self, text: str) -> None:
+        self.parts.extend([self.text, text])
+        self.text = Text()
+
+    def __rich_console__(self, console: Console, options: Any) -> Any:
+        if not self.parts:
+            yield from super().__rich_console__(console, options)
+            return
+        for part in [*self.parts, self.text]:
+            if isinstance(part, Text):
+                if part.plain.strip():
+                    yield part[len(part.plain) - len(part.plain.lstrip()):len(part.plain.rstrip())]
+                continue
+            if options.max_width < 6:
+                yield Text(part)
+                continue
+            border = console.get_style("rule", default="dim")
+            screen = isinstance(console.file, tui.ScreenLog)
+            lines = Text(part).wrap(console, options.max_width - 4)
+            width = max(line.cell_len for line in lines)
+            rule = "─" * (width + 2)
+            start = tui.TEXT_START if screen else ""
+            end = tui.BOX_END if screen else ""
+            yield Text("┌" + rule + "┐" + start + end, style=border)
+            for line in lines:
+                right = end + " " * (width - line.cell_len + 1) + "│"
+                yield Text.assemble(("│ " + start, border), line, (right, border))
+            yield Text("└" + rule + "┘" + start + end, style=border)
+
+
 class Md(Markdown):
-    elements = {**Markdown.elements, "heading_open": _Heading, "fence": _CodeBlock, "code_block": _CodeBlock,
+    elements = {**Markdown.elements, "paragraph_open": _Paragraph, "boxed": _Boxed,
+                "heading_open": _Heading, "fence": _CodeBlock, "code_block": _CodeBlock,
                 "list_item_open": _ListItem, "table_open": _Table, "hr": _Rule}
 
     def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
         # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
         text = clean(text)
-        if any(mark in text for mark in ("$", "[", r"\(", r"\begin{")):
+        if any(mark in text for mark in ("$", "[", r"\(", r"\begin{", r"\boxed")):
             from freehand.formulas import markdown, normalize_displays
             super().__init__("", code_theme=code_theme, hyperlinks=False)
             self.markup = text
@@ -539,7 +588,9 @@ def gutter(console: Console, mark: Text, body: Any, rest: Text | None = None) ->
     rest = rest if rest is not None else Text(" " * mark.cell_len)
     screen = isinstance(console.file, tui.ScreenLog)
     rows = []
-    for line in console.render_lines(body, console.options.update(width=max(console.width - mark.cell_len, 10)), pad=False):
+    minimum = 1 if isinstance(body, Md) and r"\boxed" in body.markup else 10
+    options = console.options.update(width=max(console.width - mark.cell_len, minimum))
+    for line in console.render_lines(body, options, pad=False):
         segs = [seg for seg in line if not seg.control]
         while segs and not segs[-1].text.rstrip() and not _shaded(segs[-1]):
             segs.pop()
