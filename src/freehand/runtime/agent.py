@@ -747,7 +747,7 @@ class Agent:
             "session_id": uuid.uuid4().hex, "auth": None,
         }
         self.stream_listener: Callable[[str, dict[str, Any]], Any] | None = None   # sees every streamed event
-        self._pending_summaries: list[str] = []
+        self._pending_events: list[tuple[str, str]] = []
         self._cancel = threading.Event()     # set by cancel() from another thread; checked at every step
         self._cancel_lock = threading.Lock() # synchronizes cancel() with _proc / _abort registration
         self._proc: subprocess.Popen | None = None    # the running bash command, so cancel() can kill it
@@ -858,14 +858,22 @@ class Agent:
         if steer is not None:
             steer(text)
 
+    def preview_steer(self, previous: dict[str, Any], texts: list[str]) -> None:
+        """Show the boundary now, but only commit it if the whole chain succeeds."""
+        reply = self.provider.digest(previous)[2]
+        if reply:
+            self._pending_events.append(("assistant", reply))
+        for text in texts:
+            self._pending_events.append(("user", text))
+            self.observe("steer_preview", text=text)
+
     def steered(self, texts: list[str]) -> None:
-        """Messages the running response took in mid-turn: out of the inbox, into the journal where they went in."""
+        """Only a completed chain can remove messages from the inbox."""
         with self._inbox_lock:
             for text in texts:
                 if (text, []) in self._inbox:
                     self._inbox.remove((text, []))
         for text in texts:
-            self.journal("user", text=text, queued=True, steered=True)
             self.observe("delivered", text=text, steered=True)
 
     def unqueue(self, text: str) -> bool:
@@ -900,7 +908,7 @@ class Agent:
         elif kind == "response.reasoning_summary_part.done" and self._summary:
             self.trace.note(self._req, "summary", text=self._summary)
             # A failed attempt's thoughts must not reappear after reloading the conversation.
-            self._pending_summaries.append(self._summary[:20000])
+            self._pending_events.append(("reasoning", self._summary[:20000]))
             self._summary = ""
         if self.stream_listener:
             self.stream_listener(kind, data)
@@ -1194,7 +1202,7 @@ class Agent:
     def _send_once(self, token: str | None, kind: str) -> dict[str, Any]:
         t1 = now()
         self._req, self._summary = None, ""
-        self._pending_summaries = []
+        self._pending_events = []
         self._response_started = False
         self._last_transport = "http"
         try:
@@ -1208,9 +1216,15 @@ class Agent:
         self._outcome(True, latency_s=round(out["_latency_s"], 3), status=out.get("status"),
                       output=out.get("output"), usage=out.get("usage"),
                       **{k: out[k] for k in ("incomplete_details", "refusal", "stop_reason") if out.get(k)})
-        for summary in self._pending_summaries:
-            self.journal("reasoning", text=summary)
-        self._pending_summaries = []
+        # The provider returns one concatenated reply for the caller. Replay keeps each continuation separate.
+        for event, text in self._pending_events:
+            if event == "user":
+                self.journal("user", text=text, queued=True, steered=True)
+            else:
+                self.journal(event, text=text)
+                if event == "assistant":
+                    out["_journaled_chars"] = out.get("_journaled_chars", 0) + len(text)
+        self._pending_events = []
         return out
 
     def _send_request(self, token: str | None, kind: str) -> dict[str, Any]:
@@ -2025,8 +2039,9 @@ class Agent:
             self.items.extend(new_items)
             if resp.get("status") == "incomplete":
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")
-            if reply:
-                self.journal("assistant", text=reply)
+            remaining = reply[resp.get("_journaled_chars", 0):]
+            if remaining:
+                self.journal("assistant", text=remaining)
             if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
                 self.journal("input_transformations", entries=resp["input_transformations"])
             for k, call in enumerate(calls, 1):

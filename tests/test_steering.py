@@ -4,6 +4,9 @@ from __future__ import annotations
 import json
 import threading
 
+from rich.console import Console
+
+from freehand import export, tui, ui
 from fake_ws import FakeResponsesWS
 from fakes import call, load_runtime, make_session, say, transcript
 
@@ -28,10 +31,23 @@ def test_a_message_sent_while_the_model_writes_steers_the_running_response(tmp_p
     srv = FakeResponsesWS([{"output": [say("Half a poem.")], "hold": True, "continue": [say("Steered.")]}])
     try:
         h, agent = steerable_agent(tmp_path, srv.url)
+        log = tui.ScreenLog()
+        console = Console(file=log, width=80, force_terminal=False)
+        renderer = ui.Renderer(console, live=True, draw_spinner=False)
+        renderer.logc = tui.LogConsole(console, log)
+        agent.observer = renderer
         status, reply = run_and_steer(agent, srv, "write a poem", "stop, say steered")
+        renderer.close_line()
     finally:
         srv.close()
-    assert status == "replied" and reply.endswith("Steered.")
+    assert status == "replied" and reply == "Half a poem.Steered."
+    expected = ["Half a poem.", "stop, say steered", "Steered."]
+    for width in (80, 42):
+        renderer.logc.reflow(width)
+        shown = "\n".join(log.plain(i) for i in range(len(log.lines)))
+        assert all(shown.count(text) == 1 for text in expected), shown
+        assert shown.index(expected[0]) < shown.index(expected[1]) < shown.index(expected[2]), shown
+    assert [e["text"] for e in export.timeline(h) if e["kind"] in ("user", "assistant")][-3:] == expected
     assert len(srv.creates) == 1 and srv.steers[0]["previous_response_id"] == "resp1"
     assert srv.steers[0]["input"] == "stop, say steered" and "stream" not in srv.creates[0]
     kinds = [(i.get("type"), i.get("role")) for i in transcript(h)
@@ -47,7 +63,11 @@ def test_a_message_steered_at_a_tool_call_waits_for_the_next_call(tmp_path):
                            [say("Done, and noted.")]])
     try:
         h, agent = steerable_agent(tmp_path, srv.url)
+        events = []
+        agent.observer = lambda kind, data: events.append(kind)
         status, reply = run_and_steer(agent, srv, "run it", "also note this")
+        assert "steer_preview" not in events
+        assert events.index("tool_end") < events.index("delivered")
     finally:
         srv.close()
     assert status == "replied" and reply == "Done, and noted."
@@ -102,3 +122,26 @@ def test_image_messages_wait_whole_and_later_text_does_not_overtake_them(tmp_pat
     agent.queue_message("withdraw", [image])
     assert agent.unqueue("withdraw")  # an image was never handed to the live transport
     assert agent.take_pending() == []
+
+
+def test_steer_preview_rolls_back_with_the_stream_and_preserves_repeated_questions():
+    log = tui.ScreenLog()
+    console = Console(file=log, width=80, force_terminal=False)
+    renderer = ui.Renderer(console, live=True, draw_spinner=False)
+    renderer.logc = tui.LogConsole(console, log)
+    renderer("model_call", {})
+    renderer.write("断线前", "text")
+    renderer("steer_preview", {"text": "失败的预览"})
+    renderer("retry", {"reason": "cut", "wait_s": 0})
+    assert not renderer.previewed
+    renderer.write("上一轮", "text")
+    for text in ["还有个上尾加了吗", "参数呢", "参数呢"]:
+        renderer("steer_preview", {"text": text})
+    renderer.write("加了。", "text")
+    for text in ["还有个上尾加了吗", "参数呢", "参数呢"]:
+        renderer("delivered", {"text": text, "steered": True})
+    renderer.close_line()
+    shown = "\n".join(log.plain(i) for i in range(len(log.lines)))
+    assert "断线前" not in shown and "失败的预览" not in shown
+    assert shown.count("参数呢") == 2 and shown.count("还有个上尾加了吗") == 1
+    assert shown.index("上一轮") < shown.index("还有个上尾加了吗") < shown.index("参数呢") < shown.index("加了。")

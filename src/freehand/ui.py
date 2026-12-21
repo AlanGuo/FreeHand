@@ -706,6 +706,7 @@ class Renderer:
         self._tail: tuple[Any, list[str]] = (None, [])
         self.logc: Any = None                # the full screen's LogConsole: lets a retry take a cut reply back
         self.call_state: tuple[Any, ...] | None = None
+        self.previewed: list[str] = []
         self.set_theme(style.detect(theme))
 
     def paint_spinner(self, frame: str, words: str) -> str:
@@ -911,6 +912,7 @@ class Renderer:
         """A model call is tried again. What the failed attempt had already streamed comes off the screen (the
         retry streams the whole reply again); on the full screen the activity line says why, elsewhere a line."""
         self.spinner.stop()
+        self.previewed.clear()
         streamed = self.partial or self.md or self.open
         self.partial, self.open, self.md, self.fence, self.in_plan = "", None, [], "", False
         self.summary, self.summary_shown, self.title = "", 0, None
@@ -946,6 +948,7 @@ class Renderer:
 
     def __call__(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "model_call":
+            self.previewed.clear()
             self.settle()
             self.in_reply = False
             self.retrying, self.heard = None, False
@@ -991,8 +994,17 @@ class Renderer:
             self.spinner.start("thinking")
         elif kind == "transcript_edit":
             self.images_viewed(data) if data.get("viewed") else self.context_edit(data)
+        elif kind == "steer_preview":
+            self.settle()
+            self.user(data["text"])
+            self.in_reply = False
+            self.previewed.append(data["text"])
         elif kind == "delivered":
-            self.user(str(data.get("text", "")))
+            text = str(data.get("text", ""))
+            if data.get("steered") and text in self.previewed:
+                self.previewed.remove(text)
+            else:
+                self.user(text)
 
     def find_title(self, final: bool) -> None:
         """Reasoning summaries arrive as "**Title**" followed by a paragraph. While the step is under way its title is
@@ -1476,8 +1488,10 @@ class Interactive:
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "delivered":
             with self.queue_lock:
-                if self.queued:
-                    self.queued.pop(0)
+                for i, text in enumerate(self.queued):
+                    if self.sent_as.get(text, text) == data["text"]:
+                        self.queued.pop(i)
+                        break
         if kind == "model_call":
             self._said, self._said_at = "", len(self.agent.items)
         elif kind == "stream" and data.get("event") == "response.output_text.delta":
@@ -1586,7 +1600,12 @@ class Interactive:
             for line in [] if r.expanded and self.logc is not None else r.live_tail(TAIL_LINES):
                 out += [("class:rule", "\n" + PIPE + "    "),
                         ("class:dim", tui.fit(plain_line(line), max(width - 8, 12)))]
+        previewed = r.previewed.copy()
         for n, text in enumerate(self.queued):
+            model_text = self.sent_as.get(text, text)
+            if model_text in previewed:
+                previewed.remove(model_text)
+                continue
             first = text.splitlines()[0] if text else ""
             note = " · at the next step"
             if n == len(self.queued) - 1 and tui.get_cwidth(first) + len(note) + 26 <= width:   # only where it fits

@@ -445,16 +445,20 @@ class Responses:
                                 state["pending"].pop(0)
                     else:
                         if kind == "response.created":
+                            continued = []
                             with lock:
                                 if state["current"] is not None:      # a continuation: it carries what was steered in
                                     output.extend(self.user([{"type": "input_text", "text": t}])
                                                   for t in state["accepted"])
-                                    consumed.extend(state["accepted"])
-                                    state["accepted"] = []
+                                    continued, state["accepted"] = state["accepted"], []
+                                    consumed.extend(continued)
                                 state["current"] = (d.get("response") or {}).get("id")
                                 early, state["early"] = state["early"], []
                                 for text in early:
                                     send_steer(text)
+                            # Rendering can take the UI queue lock. Never call it under the socket lock.
+                            if continued and last is not None:
+                                agent.preview_steer(last, continued)
                             items, streaming = [], True
                         agent._on_stream(kind, d)
                         if kind == "response.output_item.done" and isinstance(d.get("item"), dict):
