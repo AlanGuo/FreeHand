@@ -572,6 +572,35 @@ def test_ctrl_d_while_the_model_works_asks_in_a_flash_not_in_the_conversation(tm
         srv.close()
 
 
+def test_divider_drag_clips_only_visible_rows_and_reflows_once_on_release():
+    r, log, logc = screen(width=80, height=20)
+    for i in range(60):
+        r.c.print(f"line {i} " + "测试" * 16)
+    dragging = False
+    control = tui.LogControl(log, lambda: dragging)
+    control.create_content(80, 20)
+    log.scroll(30)
+    control.create_content(80, 20)
+    top = log.plain(log.top).split()[1]
+    widths = []
+
+    def reflow(width):
+        widths.append(width)
+        logc.reflow(width)
+
+    log.on_width = reflow
+    dragging = True
+    for width in (93, 65, 43, 48):
+        frame = control.create_content(width, 20)
+        first = "".join(t for _, t in frame.get_line(0))
+        assert first.startswith(f"line {top} ") and get_cwidth(first) <= width
+    assert not widths
+    dragging = False
+    control.create_content(48, 20)
+    control.create_content(48, 20)
+    assert widths == [48] and log.offset > 0 and log.plain(log.top).split()[1] == top
+
+
 def test_resizing_while_scrolled_back_keeps_the_place():
     r, log, logc = screen(width=80, height=20)
     for i in range(60):

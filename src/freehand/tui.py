@@ -199,7 +199,7 @@ class ScreenLog:
         self.page = 10
         self.top = 0                           # the log line at the pane's first row, as last drawn
         self.height = 0
-        self.width = 0                         # of the pane, as last drawn
+        self.width = 0                         # width used to lay out the history, held steady during a drag
         self.on_change = on_change
         self.on_width: Callable[[int], None] = lambda w: None
         self.on_focus: Callable[[], None] = lambda: None
@@ -258,12 +258,12 @@ class ScreenLog:
 
     def view(self, height: int) -> list[Fragments]:
         with self.lock:
-            lines = self.lines[:self._count()]
+            count = self._count()
             self.page, self.height = max(height - 2, 1), height
-            self.offset = min(self.offset, max(len(lines) - height, 0))
-            end = len(lines) - self.offset
+            self.offset = min(self.offset, max(count - height, 0))
+            end = count - self.offset
             self.top = max(end - height, 0)
-            shown = lines[self.top:end]
+            shown = self.lines[self.top:end]
             sel, query, found = self._ordered(), self.query.lower(), self.found
         out = []
         for n, line in enumerate(shown, self.top):
@@ -452,8 +452,8 @@ class ScreenLog:
             join = wrapped
         return textwrap.dedent("\n".join(out)) if len(out) > 1 else "\n".join(out)
 
-    def window(self) -> VSplit:
-        control = LogControl(self)
+    def window(self, resizing: Callable[[], bool] = lambda: False) -> VSplit:
+        control = LogControl(self, resizing)
         return VSplit([Window(control, wrap_lines=False), Window(control.bar, width=1)])
 
 
@@ -605,16 +605,21 @@ class LogScrollbar(UIControl):
 
 
 class LogControl(UIControl):
-    def __init__(self, log: ScreenLog) -> None:
+    def __init__(self, log: ScreenLog, resizing: Callable[[], bool] = lambda: False) -> None:
         self.log = log
+        self.resizing = resizing
         self.bar = LogScrollbar(log)
         self.lines: list[Fragments] = []
 
     def create_content(self, width: int, height: int) -> UIContent:
-        if width != self.log.width:
+        # Keep the old line breaks while dragging. The first draw after release reflows once at the final width.
+        if width != self.log.width and not self.resizing():
             self.log.width = width
             self.log.on_width(width)
-        lines = self.lines = self.log.view(height)
+        lines = self.log.view(height)
+        if width < self.log.width:
+            lines = [_clip_fragments(line, width) for line in lines]
+        self.lines = lines
         return UIContent(get_line=lambda i: lines[i], line_count=len(lines))
 
     def mouse_handler(self, mouse_event: MouseEvent) -> Any:
@@ -1047,7 +1052,7 @@ class InputArea:
         self.companion: InputArea | None = None
         self.split: VSplit | None = None
         self.bindings = self._bindings()
-        self.pane = self._layout() if log is None else HSplit([log.window(), self._layout()])
+        self.pane = self._layout() if log is None else HSplit([log.window(self._resizing), self._layout()])
         if parent:
             self.app = parent.app
             self.previews.key_offset = 16
@@ -1081,6 +1086,9 @@ class InputArea:
 
     def _wide(self) -> bool:
         return self.root.split is not None and self.app.output.get_size().columns >= 96
+
+    def _resizing(self) -> bool:
+        return self._wide() and self.root.divider.saved is not None
 
     def _visible_panes(self) -> Any:
         return self.split if self._wide() else self.active.pane

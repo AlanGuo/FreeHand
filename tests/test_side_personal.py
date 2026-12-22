@@ -73,12 +73,14 @@ def test_side_live(tmp_path, monkeypatch):
                 # SGR coordinates are one-based. Drag across the log and input, including a redraw mid-drag.
                 divider = app.prompt.divider
                 pipe.send_text("\x1b[<0;60;2M\x1b[<32;76;30M")
-                until(lambda: divider.saved is not None and app.log.width == 74 and side.log.width == 43)
-                assert screen().splitlines()[1][75] == "│"
+                until(lambda: divider.saved is not None and screen().splitlines()[1][75] == "│")
+                assert (app.log.width, side.log.width) == (58, 59)
                 pipe.send_text("\x1b[<32;1;3M")
-                until(lambda: app.log.width == 39 and side.log.width == 78)
+                until(lambda: screen().splitlines()[1][40] == "│")
+                assert (app.log.width, side.log.width) == (58, 59)
                 pipe.send_text("\x1b[<32;120;3M")
-                until(lambda: side.log.width == 39 and app.log.width == 78)
+                until(lambda: screen().splitlines()[1][79] == "│")
+                assert (app.log.width, side.log.width) == (58, 59)
                 pipe.send_text("\x1b[<0;73;4m")
                 until(lambda: divider.saved is None and app.log.width == 71 and side.log.width == 46)
                 assert app.prompt.active is side.prompt and app.log.sel is None and side.log.sel is None
