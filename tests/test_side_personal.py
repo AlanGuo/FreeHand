@@ -98,6 +98,20 @@ def test_side_live(tmp_path, monkeypatch):
                 until(lambda: app.prompt.active is app.prompt)
                 pipe.send_text("\x1b[<0;72;2M\x1b[<0;72;2m")
                 until(lambda: app.prompt.active is side.prompt)
+                # Shift-click in each pane extends its own previous click, even after focus changes.
+                main_copies, side_copies = [], []
+                app.log.on_copy, side.log.on_copy = main_copies.append, side_copies.append
+
+                def click_word(word, index, shift=False):
+                    y, line = next((y, line) for y, line in enumerate(screen().splitlines(), 1) if word in line)
+                    pos = f"{4 if shift else 0};{line.index(word) + index + 1};{y}"
+                    pipe.send_text(f"\x1b[<{pos}M\x1b[<{pos}m")
+
+                click_word("main task", 0)
+                click_word("side completed", 0)
+                click_word("main task", 3, shift=True)
+                click_word("side completed", 3, shift=True)
+                until(lambda: main_copies == ["main"] and side_copies == ["side"])
                 pipe.send_text("right\x1bsleft")
                 until(lambda: app.prompt.buffer.text == "left")
                 assert side.prompt.buffer.text == "right"

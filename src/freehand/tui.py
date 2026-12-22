@@ -36,7 +36,7 @@ from prompt_toolkit.layout.containers import DynamicContainer
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl, UIContent, UIControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.mouse_handlers import MouseHandlers
-from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType, MouseModifier
 from prompt_toolkit.layout.processors import (
     AfterInput,
     ConditionalProcessor,
@@ -205,6 +205,7 @@ class ScreenLog:
         self.on_focus: Callable[[], None] = lambda: None
         self.on_copy: Callable[[str], None] = lambda text: None
         self.lock = threading.RLock()
+        self.anchor: Pos | None = None          # a single click leaves a start for Shift-click after scrolling
         self.sel: tuple[Pos, Pos] | None = None   # (the cell the drag started on, the cell it is on), both taken
         self.word = False                      # a double click's word: one cell is a selection too
         self._parsed: dict[str, tuple[Fragments, int, int, str | None]] = {}
@@ -241,6 +242,9 @@ class ScreenLog:
         with self.lock:
             before = len(self.lines)
             self.lines = self.lines[:start] + text.split("\n")
+            if self.anchor is not None and self.anchor[0] >= start:
+                self.anchor = None
+                self._pressed = (0.0, (-1, -1))
             if whole:
                 self.offset, self.sel = 0, None
             elif self.offset:
@@ -391,18 +395,21 @@ class ScreenLog:
         first, last = min(self.sel), max(self.sel)
         return first, (last[0], last[1] + 1)
 
-    def press(self, row: int, col: int) -> None:
+    def press(self, row: int, col: int, *, extend: bool = False) -> None:
         with self.lock:
             at = (self.top + row, col)
-            last, self._pressed = self._pressed, (time.time(), at)
-            self.sel, self.word = (at, at), False
-            if self._pressed[0] - last[0] < 0.4 and last[1] == at and at[0] < len(self.lines):
+            last, self._pressed = self._pressed, (0.0 if extend else time.time(), at)
+            if not extend or self.anchor is None:
+                self.anchor = at
+            self.sel, self.word = (self.anchor, at), False
+            if not extend and self._pressed[0] - last[0] < 0.4 and last[1] == at and at[0] < len(self.lines):
                 text = self.plain(at[0])               # a double click: the word under it
                 for m in WORD.finditer(text):
                     start = get_cwidth(text[:m.start()])
                     end = start + get_cwidth(m.group(0))
                     if start <= col < end:
-                        self.sel, self.word = ((at[0], start), (at[0], end - 1)), True
+                        self.anchor = (at[0], start)
+                        self.sel, self.word = (self.anchor, (at[0], end - 1)), True
                         break
         self.on_change()
 
@@ -639,7 +646,7 @@ class LogControl(UIControl):
                 text = "".join(t for _, t in self.lines[at.y])
                 col = get_cwidth(text[:at.x])
                 if kind == MouseEventType.MOUSE_DOWN:
-                    self.log.press(at.y, col)
+                    self.log.press(at.y, col, extend=MouseModifier.SHIFT in mouse_event.modifiers)
                 else:
                     self.log.drag(at.y, col)
         elif kind == MouseEventType.MOUSE_UP:

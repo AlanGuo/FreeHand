@@ -18,7 +18,7 @@ from prompt_toolkit.document import Document
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.layout.processors import TransformationInput
-from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType, MouseModifier
 from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.utils import get_cwidth
 from rich.console import Console
@@ -526,6 +526,44 @@ def test_log_mouse_selection_after_wide_characters():
     assert "".join(t for st, t in log.view(10)[0] if "reverse" in st) == "le"
     mouse(MouseEventType.MOUSE_MOVE, 2, 1)
     assert log.selected() == "le\n一二三"
+
+
+def test_shift_selection_across_scroll_and_backwards():
+    log = tui.ScreenLog()
+    log.write("开头\n中文Stable\n第二行\n第三行\n第四行\n最后一行")
+    copied = []
+    log.on_copy = copied.append
+    control = tui.LogControl(log)
+
+    def click(x, y, *, shift=False, drag=None):
+        mods = frozenset({MouseModifier.SHIFT}) if shift else frozenset()
+        control.mouse_handler(MouseEvent(Point(x, y), MouseEventType.MOUSE_DOWN, MouseButton.LEFT, mods))
+        if drag is not None:
+            x, y = drag
+            control.mouse_handler(MouseEvent(Point(x, y), MouseEventType.MOUSE_MOVE, MouseButton.LEFT, mods))
+        control.mouse_handler(MouseEvent(Point(x, y), MouseEventType.MOUSE_UP, MouseButton.LEFT, mods))
+
+    log.scroll(10)
+    control.create_content(80, 3)
+    click(2, 1)
+    assert not log.selected() and not copied
+    log.bottom()
+    control.create_content(80, 3)
+    click(1, 2, shift=True)
+    assert copied == ["Stable\n第二行\n第三行\n第四行\n最后"]
+    click(1, 1, shift=True, drag=(2, 1))
+    assert copied[-1] == "Stable\n第二行\n第三行\n第四行"
+    log.scroll(10)
+    control.create_content(80, 3)
+    click(1, 0, shift=True)
+    assert copied[-1] == "头\n中文S"
+    click(0, 1)
+    click(1, 1, shift=True)
+    assert copied[-1] == "中文"
+    log.splice(0, "新内容", whole=True)
+    control.create_content(80, 3)
+    click(2, 0, shift=True)
+    assert not log.selected() and len(copied) == 4
 
 
 # ---- 14. /theme auto ----------------------------------------------------------------------------------------------- #
