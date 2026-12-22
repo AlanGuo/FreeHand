@@ -22,10 +22,11 @@ If sandbox-exec is missing, Plan is unavailable. A sandbox launch failure never 
 
 ## Side (macOS full-screen CLI)
 
-After the first Main message, use `/side` or `/side QUESTION` for a temporary project-read-only chat.
+After the first Main message, use `/side` or `/side QUESTION` to open or resume a project-read-only chat.
 Drag the divider to resize both panes (40 columns minimum each). Double-click to reset the session split.
 Alt+S switches panes. Below 96 columns only the focused pane is visible. Esc on an empty idle Side hides it.
-Use `/side sync` for new Main text and tool activity. Use `/side close` to discard Side.
+Use `/side sync` for new Main text and tool activity. Use `/side close` to close the pane and keep its history.
+Resume the same Main session and run `/side` to continue. Only `/side clear` deletes its saved Side history.
 Side has separate usage and does not send its replies back to Main. See [PERSONAL.md](../../PERSONAL.md).
 
 ## Install on macOS

@@ -29,5 +29,10 @@ with (TemporaryDirectory() as tmp, patch.dict(os.environ, FREEHAND_HOME=str(Path
     result = side.agent.tool_bash({"command": "echo ok; touch blocked"}, 1)
     assert "ok" in result and not (project / "blocked").exists(), result
     side.handle("/side close")
-    assert main.side is None and main.prompt.active is main.prompt and not side.dir.exists()
+    assert main.side is None and main.prompt.active is main.prompt and side.dir.exists()
+    main.handle("/side")
+    assert main.side.resumed and "new context" in str(main.side.agent.items)
+    main.side.handle("/side clear")
+    assert main.side is None and not side.dir.exists()
+    main.status_cmd.close()
     print("Side OK")

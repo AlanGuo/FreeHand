@@ -1,9 +1,10 @@
-"""A temporary, project-read-only conversation alongside the live terminal session."""
+"""A project-read-only conversation saved with its Main session."""
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
-import tempfile
-import threading
+from contextlib import ExitStack
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,14 +42,38 @@ def updates(items: list[dict[str, Any]], provider: str) -> str:
     return "\n".join(lines)
 
 
+def checkpoint(items: list[dict[str, Any]]) -> list[Any]:
+    """Remember the synced prefix across restarts without saving another copy of Main."""
+    raw = json.dumps(items, sort_keys=True, ensure_ascii=False).encode()
+    return [len(items), hashlib.sha256(raw).hexdigest()]
+
+
+def side_dir(main: Path) -> Path:
+    folder = main / ".state" / "side"
+    if folder.is_symlink():
+        raise ValueError("Side directory cannot be a symbolic link")
+    return folder
+
+
+def clear_side(main: Path) -> None:
+    with session._file_lock(main, "side.lock"):
+        folder = side_dir(main)
+        if folder.exists():
+            shutil.rmtree(folder)
+
+
 class Side(Interactive):
     def __init__(self, main: Interactive) -> None:
         self.main = main
-        self.temp = tempfile.TemporaryDirectory(prefix="freehand-side-")
+        self.resources = ExitStack()
         try:
-            folder = Path(self.temp.name)
-            shutil.copyfile(main.dir / "config.json", folder / "config.json")
-            shutil.copyfile(main.dir / "prompt.md", folder / "prompt.md")
+            # Keep another terminal from clearing or writing this Side while it is open.
+            self.resources.enter_context(session._file_lock(main.dir, "side.lock"))
+            folder = side_dir(main.dir)
+            folder.mkdir(mode=0o700, exist_ok=True)
+            if not (folder / "transcript.json").exists():
+                for name in ("config.json", "prompt.md"):
+                    shutil.copyfile(main.dir / name, folder / name)
             log = tui.ScreenLog(on_change=main.refresh)
             console = Console(file=log, force_terminal=True, color_system=main.c.color_system, highlight=False)
             super().__init__(folder, main.cwd, console=console, pt_input=main.pt_input, pt_output=main.pt_output)
@@ -57,23 +82,28 @@ class Side(Interactive):
             self.agent.bash_prefix = [SANDBOX, "-D", f"PROJECT={root}", "-D",
                                       f"MAIN={main.dir.resolve()}", "-p",
                                       PROJECT_PROFILE + '(deny file-write* (subpath (param "MAIN")))']
-            # A tool can still be running. Pair its call only in this private copy.
-            self.inherited = deepcopy(main.agent.items[:])
-            snapshot = SimpleNamespace(items=self.inherited, h=main.dir)
-            self.agent.items = deepcopy(imagefiles.outgoing(snapshot, self.agent.provider.name))
-            self.agent.provider.pair_calls(self.agent.items, "Still running in Main at the time of the snapshot.")
             self.agent.prompt += "\n\n" + BOUNDARY
-            self.agent.items.append(self.agent.provider.note(BOUNDARY))
-            self.agent.save_transcript()
-            self.agent.save_meta()
-            self.renderer.notice("Side · project read-only · /side sync · Esc hides · /side close ends", "dim")
-            self.prompt = tui.InputArea(self, commands={"/side": "sync · close"}, files=inputs.FileIndex(self.cwd),
-                                        history=InMemoryHistory(), style=self.style, log=self.log, parent=main.prompt)
+            if self.resumed:
+                self.replay(resumed=False)
+            else:
+                # A tool can still be running. Pair its call only in this private copy.
+                items = deepcopy(main.agent.items[:])
+                self.agent.meta["side_checkpoint"] = checkpoint(items)
+                snapshot = SimpleNamespace(items=items, h=main.dir)
+                self.agent.items = imagefiles.outgoing(snapshot, self.agent.provider.name)
+                self.agent.provider.pair_calls(self.agent.items, "Still running in Main at the time of the snapshot.")
+                self.agent.items.append(self.agent.provider.note(BOUNDARY))
+                self.agent.save_transcript()
+                self.agent.save_meta()
+            self.renderer.notice("Side · read-only · /side sync · /side close saves · /side clear deletes", "dim")
+            self.prompt = tui.InputArea(self, commands={"/side": "sync · close · clear"},
+                                        files=inputs.FileIndex(self.cwd), history=InMemoryHistory(),
+                                        style=self.style, log=self.log, parent=main.prompt)
             self.prompt.bar_kind = main.prompt.bar_kind
         except Exception:
             if hasattr(self, "status_cmd"):
                 self.status_cmd.close()
-            self.temp.cleanup()
+            self.resources.close()
             raise
 
     def sync_main(self) -> None:
@@ -81,15 +111,17 @@ class Side(Interactive):
             self.flash("Wait for Side to finish before syncing")
             return
         if self.agent.provider.name != self.main.agent.provider.name:
-            self.flash("Main changed providers. Close Side and open it again.")
+            self.flash("Main changed providers. /side clear deletes this chat so you can start a new one.")
             return
         items = deepcopy(self.main.agent.items[:])
         # A rewind or compaction can replace the prefix.
-        start = len(self.inherited) if items[:len(self.inherited)] == self.inherited else 0
+        saved = self.agent.meta.get("side_checkpoint", [0, ""])
+        start = saved[0] if checkpoint(items[:saved[0]]) == saved else 0
         text = updates(items[start:], self.agent.provider.name)
         if text:
             self.agent.add_user_context("[Main update for reference only]\n" + text)
-        self.inherited = items
+        self.agent.meta["side_checkpoint"] = checkpoint(items)
+        self.agent.save_meta()
         self.renderer.notice("Main updates added to Side" if text else "No new Main messages")
 
     def footer_parts(self) -> tuple[str, float | None, str]:
@@ -104,12 +136,12 @@ class Side(Interactive):
 
     def handle(self, text: str) -> None:
         command = text.strip()
-        if command in ("/side close", "/side sync"):
+        if command in ("/side close", "/side sync", "/side clear"):
             self.main.side_command(command.split()[1])
         elif command == "/side":
             self.main.prompt.hide_side()
         elif command.startswith(("/", "!")):
-            self.flash("Side accepts questions, /side sync and /side close")
+            self.flash("Side accepts questions, /side sync, /side close and /side clear")
             self.prompt.buffer.insert_text(text)
         else:
             self.ask_side(text, source=self)
@@ -141,18 +173,11 @@ class Side(Interactive):
         return ok
 
     def dispose(self) -> None:
-        self.status_cmd.close()
-        self.interrupt()
-        self.wait_stage(cut=True)
-
-        def cleanup() -> None:
+        with self.resources:
+            self.status_cmd.close()
+            self.interrupt()
+            self.wait_stage(cut=True)
             if self.worker:
                 self.worker.join()
             if hasattr(self.agent.provider, "close"):
                 self.agent.provider.close()
-            self.temp.cleanup()
-
-        if self.worker and self.worker.is_alive():
-            threading.Thread(target=cleanup, daemon=True).start()
-        else:
-            cleanup()

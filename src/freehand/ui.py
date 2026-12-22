@@ -60,7 +60,7 @@ COMMAND_GROUPS = [
         "/diff": "file changes since your last message (/diff all: since the first; /diff PATH: one file)",
         "/undo": "put the files back as they were before your last message",
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
-        "/side": "open a read-only side chat (alt+s switches panes, /side sync or /side close)",
+        "/side": "open or resume Side (alt+s switches panes, /side sync, close or clear)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
         "/plan": "toggle Plan mode (macOS, project read-only for model commands)",
         "/context": "open the model's editable transcript in $EDITOR",
@@ -1970,8 +1970,16 @@ class Interactive:
             self.side = None
 
     def side_command(self, arg: str) -> None:
-        if arg == "close":
+        if arg in ("close", "clear"):
             self.close_side()
+            if arg == "clear":
+                from freehand.side import clear_side
+                try:
+                    clear_side(self.dir)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    self.flash(f"Cannot clear Side: {exc}")
+                else:
+                    self.flash("Side history cleared")
             return
         if self.log is None or self.prompt is None:
             self.say("Side requires the full-screen CLI.", "warn")

@@ -144,7 +144,7 @@ def test_side_live(tmp_path, monkeypatch):
                 until(lambda: app.log.width == 68 and side.log.width == 49)
                 send("/side close")
                 until(lambda: app.side is None)
-                assert not side.dir.exists()
+                assert (side.dir / "transcript.json").exists()
                 assert app.prompt.buffer.text == "left"
                 send(" again")
                 until(lambda: app.turns_started == 2 and not app.busy)
@@ -183,9 +183,75 @@ def test_close_running_side_pairs_tools_and_leaves_main_alone(tmp_path, monkeypa
                 assert "Still running in Main" in str(srv.requests[0]["input"])
                 assert "Still running in Main" not in str(main.agent.items)
                 side.handle("/side close")
-                wait_until(lambda: not side.dir.exists(), timeout=5)
+                assert not side.worker.is_alive() and side.dir.exists()
                 assert main.side is None and main.busy and not main.stopping
                 assert not main.agent._cancel.is_set()
+            finally:
+                main.close_side()
+                main.status_cmd.close()
+    finally:
+        srv.close()
+
+
+def test_side_restores_only_for_its_main_and_syncs_from_checkpoint(tmp_path, monkeypatch):
+    srv = FakeResponses([[say("saved answer")], [say("continued answer")]])
+    try:
+        monkeypatch.setenv("OPENAI_API_KEY", "local-test")
+        session.save_setting("api_base", srv.url)
+        project = tmp_path / "project"
+        project.mkdir()
+        first = session.create(project, interactive=True)
+        other = session.create(project, interactive=True)
+        with create_pipe_input() as pipe:
+            def launch():
+                main = ui.Interactive(first, project, pt_input=pipe, pt_output=Screen(),
+                                      console=Console(file=tui.ScreenLog(), width=120))
+                main.prompt = main.make_prompt()
+                return main
+
+            main = launch()
+            main.agent.add_user_context("first snapshot")
+            main.handle("/side original question")
+            side = main.side
+            wait_until(lambda: not side.busy, timeout=5)
+            main.agent.add_user_context("synced once")
+            side.handle("/side sync")
+            main.open(other)
+            assert main.side is None
+            main.agent.add_user_context("other snapshot")
+            main.handle("/side")
+            assert "original question" not in str(main.side.agent.items)
+            other_folder = main.side.dir
+            main.close_side()
+            main.status_cmd.close()
+
+            main = launch()
+            try:
+                assert main.side is None and main.prompt.split is None
+                main.agent.add_user_context("added later")
+                main.handle("/side")
+                restored = main.side
+                assert restored.resumed and len(srv.requests) == 1
+                assert "added later" not in str(restored.agent.items)
+                shown = " ".join(restored.log.plain(i) for i in range(len(restored.log.lines)))
+                assert "original question" in shown and "saved answer" in shown
+                restored.handle("/side sync")
+                restored.handle("/side sync")
+                assert str(restored.agent.items).count("synced once") == 1
+                assert str(restored.agent.items).count("added later") == 1
+                assert "saved answer" not in str(main.agent.items)
+                restored.handle("follow up")
+                wait_until(lambda: not restored.busy, timeout=5)
+                assert "saved answer" in str(srv.requests[1]["input"])
+                restored.handle("/side close")
+                assert main.side is None and restored.dir.exists()
+                main.handle("/side clear")
+                assert not restored.dir.exists() and other_folder.exists()
+                main.handle("/side")
+                assert "saved answer" not in str(main.side.agent.items)
+                assert "added later" in str(main.side.agent.items)
+                main.side.handle("/side clear")
+                assert main.side is None and not restored.dir.exists()
             finally:
                 main.close_side()
                 main.status_cmd.close()
