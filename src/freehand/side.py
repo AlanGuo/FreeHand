@@ -63,6 +63,8 @@ def clear_side(main: Path) -> None:
 
 
 class Side(Interactive):
+    usage_label = "Side"
+
     def __init__(self, main: Interactive) -> None:
         self.main = main
         self.resources = ExitStack()
@@ -96,7 +98,8 @@ class Side(Interactive):
                 self.agent.save_transcript()
                 self.agent.save_meta()
             self.renderer.notice("Side · read-only · /side sync · /side close saves · /side clear deletes", "dim")
-            self.prompt = tui.InputArea(self, commands={"/side": "sync · close · clear"},
+            commands = {"/side": "sync · close · clear", "/usage": "Side tokens · /usage today for both"}
+            self.prompt = tui.InputArea(self, commands=commands,
                                         files=inputs.FileIndex(self.cwd), history=InMemoryHistory(),
                                         style=self.style, log=self.log, parent=main.prompt)
             self.prompt.bar_kind = main.prompt.bar_kind
@@ -136,7 +139,9 @@ class Side(Interactive):
 
     def handle(self, text: str) -> None:
         command = text.strip()
-        if command in ("/side close", "/side sync", "/side clear"):
+        if command.split()[:1] == ["/usage"]:
+            super().handle(command)
+        elif command in ("/side close", "/side sync", "/side clear"):
             self.main.side_command(command.split()[1])
         elif command == "/side":
             self.main.prompt.hide_side()

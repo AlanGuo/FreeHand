@@ -29,6 +29,13 @@ Use `/side sync` for new Main text and tool activity. Use `/side close` to close
 Resume the same Main session and run `/side` to continue. Only `/side clear` deletes its saved Side history.
 Side has separate usage and does not send its replies back to Main. See [PERSONAL.md](../../PERSONAL.md).
 
+## Token usage
+
+The footer shows uncached input (↑), output including reasoning (↓) and cache hit rate when space permits.
+Run `/usage` in either pane for turn and session totals and the last eight metered requests.
+Run `/usage today` for local-day totals across saved Main and Side journals. Deleted chats and calls outside
+those journals are excluded. No model request is made.
+
 ## Install on macOS
 
 Use Git, Python 3, uv and GitHub CLI authenticated for AlanGuo/FreeHand. From a personal checkout run

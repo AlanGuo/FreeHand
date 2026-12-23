@@ -28,6 +28,12 @@ with (TemporaryDirectory() as tmp, patch.dict(os.environ, FREEHAND_HOME=str(Path
     assert "new context" in str(side.agent.items)
     result = side.agent.tool_bash({"command": "echo ok; touch blocked"}, 1)
     assert "ok" in result and not (project / "blocked").exists(), result
+    side.agent.journal("model_call", request=1, input_tokens=200, cached_tokens=150, output_tokens=20)
+    side.handle("/usage")
+    main.handle("/usage today")
+    assert side.usage.turn.uncached == 50 and not main.usage.total.requests
+    assert not main.turns_started and not side.turns_started
+    assert any("Total" in main.log.plain(i) for i in range(len(main.log.lines)))
     side.handle("/side close")
     assert main.side is None and main.prompt.active is main.prompt and side.dir.exists()
     main.handle("/side")

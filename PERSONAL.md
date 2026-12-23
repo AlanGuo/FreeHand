@@ -3,7 +3,7 @@
 适用于 [AlanGuo/FreeHand 的 personal 分支](https://github.com/AlanGuo/FreeHand/tree/personal) 和 macOS 交互式 CLI。
 个人版保留默认模式的模型指令和工具。Plan 和 Side 都限制项目写入，只有 Plan 添加规划指令。
 
-**Side 持久化版本为 Freehand v0.1.6 · personal v20（上游 `e8dfbed`）。**
+**用量监控版本为 Freehand v0.1.6 · personal v21（上游 `e8dfbed`）。**
 已包含[官方 v0.1.6](https://github.com/microsoft/FreeHand/releases/tag/v0.1.6) 的发布提交 `e4bfb39`。
 启动横幅显示实际安装的个人版号。`freehand --version` 只显示上游版本。
 
@@ -20,7 +20,18 @@
 | Plan | Shift+Tab 或 `/plan` 手动切换。底栏常驻 Plan，菜单、帮助和临时提示均保留标识 | [交互与权限](tests/test_plan_personal.py) |
 | Side | 主任务运行时用 `/side 问题` 开启独立对话，Alt+S 切换焦点 | [分屏测试](tests/test_side_personal.py) |
 | 追加消息 | 主会话流式输出时，服务端开始续答后，追问显示在续答前。新记录按相同顺序回放 | [时间轴](tests/test_steering.py) |
+| Token 用量 | 底栏显示上一轮消耗，`/usage` 看明细，`/usage today` 看当天汇总 | [用量测试](tests/test_usage_personal.py) |
 | 个人版号 | 启动横幅显示上游版本和个人构建号，升级日志另列提交号 | [横幅](tests/test_terminal.py) |
+
+### Token 用量
+
+- 底栏显示上一轮的未缓存输入 `↑`、输出 `↓` 和缓存命中率。输出包含推理，不另加一次。
+  屏幕较窄时优先保留模式和上下文信息。未缓存输入至少 50,000 且命中率低于 50% 时突出显示命中率。
+- 在 Main 或 Side 输入 `/usage` 查看所在会话的最近一轮、会话累计和最近 8 个有用量记录的请求。
+  一轮从用户发起新任务算起，包括后续工具调用和中途追加的消息。同一请求的流式续答合并计数，累加各段用量。
+- `/usage today` 按本机日期汇总所有仍保留日志的主会话和 Side。分叉复制的相同用量记录只计一次。
+  清空 Side 后不再计入其已删除的记录。未写入会话日志的调用（如自动标题）不在统计内。
+- 监控读取本地日志，不发起模型请求。缓存命中率按缓存输入除以总输入计算。数据不代表套餐扣费。
 
 ### 跨屏选区
 
@@ -85,6 +96,7 @@ v8 的 158 项测试来自下方命令中的前六个测试文件。结果仅适
 
 | 个人版 | 提交 | 变化 |
 | --- | --- | --- |
+| v21 | Token 用量 | 新增底栏、会话请求明细及按本地日期汇总的 Main 和 Side 用量 |
 | v20 | Side 持久化 | 每个主会话保存一个 Side，关闭保留历史，`/side clear` 删除 |
 | v19 | 跨屏选区 | 支持 Shift+单击和 Shift+拖动，从之前的起点向前或向后选择并复制 |
 | v18 | Side | 拖动时保留原换行，松开后按最终宽度重排。回看历史时保持阅读位置 |

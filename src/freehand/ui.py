@@ -44,7 +44,7 @@ from rich.table import Table
 from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, session,
-                      style, tui, usercommands)
+                      style, tui, usage, usercommands)
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -77,7 +77,7 @@ COMMAND_GROUPS = [
     ("Model", {
         "/model": "switch the model",
         "/effort": "reasoning effort, among those the model takes",
-        "/usage": "this session's tokens and cost (and your ChatGPT plan's page)",
+        "/usage": "turn, session and recent tokens · /usage today for Main and Side",
     }),
     ("Setup", {
         "/login": "sign in with ChatGPT, or save an OpenAI or Anthropic API key",
@@ -1400,6 +1400,7 @@ class Interactive:
     """The input stays at the bottom while the model works in a background thread. Enter while it works sends a
     message for its next step; Esc or Ctrl-C stops the turn; Ctrl-D quits when idle."""
 
+    usage_label = "Main"
     BUSY_OK = {"/help", "/status", "/usage", "/thinking", "/theme", "/skills", "/diff", "/copy", "/quit", "/vim",
                "/mouse"}
 
@@ -1477,6 +1478,7 @@ class Interactive:
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
+        self.usage = usage.Monitor(session_dir)
         self.fresh = not self.resumed or not self.agent.items
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
         self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
@@ -1626,6 +1628,12 @@ class Interactive:
     def footer_parts(self) -> tuple[str, float | None, str]:
         head, tail = footer_parts(self.agent)
         return head, self.context_level(), tail
+
+    def usage_hint(self) -> tuple[str, str, bool] | None:
+        turn = self.usage.turn
+        if not turn.requests:
+            return None
+        return f"↑{kfmt(turn.uncached)} ↓{kfmt(turn.output)}", turn.hit, turn.warning
 
     def toggle_plan(self) -> str:
         if self.busy:
@@ -2143,7 +2151,9 @@ class Interactive:
                 message: str | None = text
                 attached = images or []
                 while message:
-                    if not self.send(message, attached):
+                    sent = self.send(message, attached)
+                    self.usage.refresh()
+                    if not sent:
                         break
                     attached = []
                     with self.queue_lock:
@@ -2828,6 +2838,13 @@ class Interactive:
             link.append(short_path(target), style=f"accent link file://{target.resolve()}")
             self.renderer.info(link)
         elif cmd == "/usage":
+            if arg == "today":
+                self.renderer.info(usage.today(session.sessions_dir()))
+                return None
+            if arg:
+                self.say("Use /usage or /usage today", "warn")
+                return None
+            self.renderer.info(self.usage.details(self.usage_label))
             m = self.agent.meta
             cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
             cost = f" · {cost_text(self.agent)}" if cost_text(self.agent) else ""

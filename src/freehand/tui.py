@@ -1886,6 +1886,25 @@ class InputArea:
             else:
                 left = [("", "  ")] + hint if flash else [("class:dim", "  " + fit(model, max(width - 4, 1)))]
                 right = []
+        # Never displace a flash, search result, Plan badge or the context meter.
+        editing = not self.vim or self.app.vi_state.input_mode == InputMode.INSERT
+        if editing and not flash and not self.help and not self.shell_mode():
+            usage = getattr(self.host, "usage_hint", lambda: None)()
+            if usage:
+                counts, hit, warn = usage
+                tokens = [("class:dim", " · " + counts)]
+                cache = [("class:warn" if warn else "class:dim", " · cache " + hit)]
+                room = width - size(right) - 2
+                shrink = size(heading + tokens + cache) - room
+                if 0 < shrink <= n - BAR_MIN:
+                    _, right, n, label = build(n - shrink, with_cost, False, with_box)
+                    room += shrink
+                for extra in (tokens + cache, cache if warn else tokens, tokens):
+                    if size(heading) + size(extra) <= room:
+                        left = heading + extra
+                        if size(left) + size(hint) + 3 <= room:
+                            left += [("", "   ")] + hint
+                        break
         self.bar_origin = (max(0, width - size(right)) + get_cwidth(label), n or 12)
         return left + [("", " " * max(0, width - size(left) - size(right)))] + right
 
