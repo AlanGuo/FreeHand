@@ -273,8 +273,11 @@ class Responses:
             elif t == "message" and it.get("role") == "user":     # steered in mid-turn: the person's words
                 kept.append(it)
             elif t == "message":
-                kept.append({"type": "message", "role": it.get("role", "assistant"), "id": it.get("id"),
-                             "content": it.get("content", [])})
+                msg = {"type": "message", "role": it.get("role", "assistant"), "id": it.get("id"),
+                       "content": it.get("content", [])}
+                if isinstance(it.get("phase"), str) and it["phase"]:
+                    msg["phase"] = it["phase"]
+                kept.append(msg)
                 text += _text(it.get("content"))
             elif t == "function_call":
                 kept.append({k: it[k] for k in ("type", "id", "call_id", "name", "arguments") if k in it})
@@ -309,6 +312,26 @@ class Responses:
         removed = len(items) - len(kept)
         items[:] = kept
         return removed
+
+    @staticmethod
+    def prune_transformations(items: list[dict[str, Any]], entries: list[Any],
+                              keep_ids: set[str] | None = None) -> int:
+        """Drop reasoning items the API already removed from the request (prefix or organization mismatch)."""
+        removed_ids = {
+            e["id"] for e in entries
+            if isinstance(e, dict) and e.get("type") == "reasoning" and e.get("action") == "removed"
+            and isinstance(e.get("id"), str) and e["id"]
+        }
+        if keep_ids:
+            removed_ids -= keep_ids
+        if not removed_ids:
+            return 0
+        kept = [it for it in items
+                if not (isinstance(it, dict) and it.get("type") == "reasoning" and it.get("id") in removed_ids)]
+        dropped = len(items) - len(kept)
+        if dropped:
+            items[:] = kept
+        return dropped
 
     # Output items go back without their IDs: with store=false nothing refers to them, and an
     # upstream that pools connections rejects an ID minted on another connection
