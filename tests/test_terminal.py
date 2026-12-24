@@ -272,7 +272,7 @@ def test_the_footer_gives_up_the_least_important_first_as_the_terminal_narrows()
         assert "Copied 120 characters" in plain(area._footer()) or columns == 20     # what was just said stays
         assert get_cwidth(plain(area._footer())) <= max(columns, 23)
     busy = plain(input_area(120, parts, busy=True)._footer())
-    assert "enter queues a message" in busy and "? for shortcuts" not in busy
+    assert "enter steers · tab queues" in busy and "? for shortcuts" not in busy
 
 
 def test_the_command_menu_and_the_shortcuts_fit_a_narrow_terminal():

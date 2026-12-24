@@ -54,7 +54,8 @@ from freehand.runtime import osutil
 
 Fragments = list[tuple[str, str]]
 SHORTCUTS = [("/", "commands"), ("@", "mention a file"), ("!", "shell command"),
-             ("enter", "send"), ("alt+enter", "new line"), ("↑ ↓", "history"), ("ctrl+r", "search history"),
+             ("enter/tab", "send / queue"), ("alt+enter", "new line"), ("↑ ↓", "history"),
+             ("ctrl+r", "search history"),
              ("ctrl+g", "edit in $EDITOR"), ("alt+p", "switch model"), ("shift+↑ ↓", "reasoning effort"),
              ("shift+tab", "toggle Plan mode"), ("alt+s", "open/switch Side"),
              ("esc", "stop the model"), ("esc esc", "rewind, or clear"), ("ctrl+o", "command output"),
@@ -125,6 +126,7 @@ class Host(Protocol):
     def paste_image(self) -> str | None: ...
     def expand_last(self) -> None: ...
     def take_back(self) -> str | None: ...
+    def defer_message(self, text: str) -> bool: ...
 
 
 def fit(text: str, width: int) -> str:
@@ -1340,7 +1342,7 @@ class InputArea:
         self.menu_closed = not insert.endswith("/")
         return insert
 
-    def _submit(self) -> None:
+    def _submit(self, *, defer: bool = False) -> None:
         text = self.buffer.text
         if self is self.root and text.split(maxsplit=1)[:1] == ["/side"] and text.startswith("/"):
             self.app.exit(result=text)  # Keep the side question out of Main's persistent input history.
@@ -1352,6 +1354,9 @@ class InputArea:
             strings = self.buffer.history.get_strings()
             if kept.strip() and (not strings or strings[-1] != kept):
                 self.buffer.history.append_string(kept)
+        if defer and self.host.busy and self.host.defer_message(text):
+            self.buffer.reset()
+            return
         if self.root is not self:
             self.buffer.reset()
             if self.log is not None:
@@ -1517,8 +1522,15 @@ class InputArea:
         def _(event: Any) -> None:
             self._accept_menu()
 
-        # with messages queued while the model works, ↑ on an empty input takes the last one back
-        taking = Condition(lambda: self.host.busy and bool(getattr(self.host, "queued", None)))
+        # Only ordinary messages use Tab. Never execute a shell or slash command by trying to complete it.
+        message = Condition(lambda: bool(self.buffer.text.strip()) and not self.buffer.text.startswith(("/", "!")))
+
+        @kb.add("tab", filter=~menu & typing & message & ~vi_navigation_mode)
+        def _(event: Any) -> None:
+            self._submit(defer=True)
+
+        taking = Condition(lambda: self.host.busy and bool(getattr(self.host, "deferred", None)
+                                                            or getattr(self.host, "queued", None)))
 
         @kb.add("up", filter=~menu & empty & taking & typing)
         def _(event: Any) -> None:
@@ -1928,8 +1940,8 @@ class InputArea:
                     ("class:dim", " · the model sees the output · !! keeps it private")]
         if self.host.busy:
             if self is not self.root:
-                return [("class:dim", "esc to stop Side")]
-            return [("class:dim", "enter queues a message")]
+                return [("class:dim", "tab queues · esc stops Side")]
+            return [("class:dim", "enter steers · tab queues")]
         return [("class:dim", "? for shortcuts")]
 
     def _status_line(self) -> str | None:

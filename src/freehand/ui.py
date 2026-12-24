@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from rich import box
 from rich._loop import loop_first
@@ -1410,6 +1410,14 @@ def plan_turn(agent: Agent):
         agent.prompt, agent.bash_prefix = prompt, prefix
 
 
+class QueuedTurn(NamedTuple):
+    draft: str
+    message: str
+    images: list[tuple[str, bytes]]
+    labels: list[str]
+    problems: list[str]
+
+
 class Interactive:
     """The input stays at the bottom while the model works in a background thread. Enter while it works sends a
     message for its next step; Esc or Ctrl-C stops the turn; Ctrl-D quits when idle."""
@@ -1458,6 +1466,7 @@ class Interactive:
         self.turns_started = 0
         self.turn_t0 = 0.0
         self.queued: list[str] = []
+        self.deferred: list[QueuedTurn] = []  # Tab messages stay out of the running agent’s inbox.
         self.queue_lock = threading.RLock()
         self.question_boxes: dict[Path, questions.Questions] = {}
         self.sent_as: dict[str, str] = {}       # a queued message as typed -> as the model gets it (@ expanded)
@@ -1636,10 +1645,17 @@ class Interactive:
                 continue
             first = text.splitlines()[0] if text else ""
             note = " · at the next step"
-            if n == len(self.queued) - 1 and tui.get_cwidth(first) + len(note) + 26 <= width:   # only where it fits
+            if not self.deferred and n == len(self.queued) - 1 and tui.get_cwidth(first) + len(note) + 26 <= width:
                 note += " · ↑ takes it back"
             out += [("class:rule", "\n" + PIPE + "  "), ("class:accent", "↳ "),
                     ("class:dim", tui.fit(first, max(width - 8 - len(note), 12)) + note)]
+        for n, item in enumerate(self.deferred):
+            note = " · queued"
+            if n == len(self.deferred) - 1 and width >= 44:
+                note += " · ↑ edit"
+            first = item.draft.strip().splitlines()[0]
+            out += [("class:rule", "\n" + PIPE + "  "), ("class:accent", "↳ "),
+                    ("class:dim", tui.fit(first, max(1, width - 8 - len(note))) + note)]
         return out
 
     @property
@@ -2171,6 +2187,17 @@ class Interactive:
                 for c in commands}
         return {**COMMANDS, **mine}
 
+    def defer_message(self, text: str) -> bool:
+        """Tab reserves a separate turn. If the worker already exited, submit normally instead."""
+        expanded = usercommands.expand_inline(self.cwd, text, project=self.trusted(), taken=COMMANDS)
+        item = QueuedTurn(text, *self.compose(expanded or text))
+        with self.queue_lock:
+            if not self.busy:
+                return False
+            self.deferred.append(item)
+        self.refresh()
+        return True
+
     def send_answer(self, text: str) -> None:
         # The answer is literal user text, not a slash command, shell command or file mention.
         if self.busy:
@@ -2206,13 +2233,23 @@ class Interactive:
                     attached = []
                     with self.queue_lock:
                         leftovers = self.agent.take_inbox()   # sent after the model's last step: the next message
-                        if not leftovers:
+                        if leftovers:
+                            self.queued.clear()
+                            message = "\n\n".join(leftovers)
+                            self.renderer.user(message)
+                        elif self.deferred and not self.stopping:
+                            item = self.deferred.pop(0)
+                            message, attached = item.message, item.images
+                            self.turns_started += 1
+                            self.turn_t0 = time.time()
+                            self.renderer.stream_chars = 0
+                            self.renderer.user(item.draft.strip(), item.labels)
+                            for note in item.problems:
+                                self.renderer.notice(note, "warn")
+                        else:
                             finished = True
                             finish()
                             return
-                        self.queued.clear()
-                    message = "\n\n".join(leftovers)
-                    self.renderer.user(message)
             finally:
                 if not finished:
                     with self.queue_lock:
@@ -2233,6 +2270,8 @@ class Interactive:
                 index = next((i for i, text in enumerate(queued) if self.sent_as.get(text, text) == message), None)
                 restored.append(queued.pop(index) if index is not None else message)
             self.sent_as.clear()
+            restored.extend(item.draft for item in self.deferred)
+            self.deferred.clear()
             if restored:
                 self.renderer.info(Text("Not sent: " + " / ".join(t.splitlines()[0][:60] for t in restored)
                                         + " · back in the input", style="dim"))
@@ -2260,6 +2299,8 @@ class Interactive:
     def take_back(self) -> str | None:
         """↑ while the model works: the last queued message back into the input, if the model has not read it."""
         with self.queue_lock:
+            if self.deferred:
+                return self.deferred.pop().draft
             if not self.queued or not self.agent.unqueue(self.sent_as.get(self.queued[-1], self.queued[-1])):
                 return None
             self.refresh()

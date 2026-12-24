@@ -3,7 +3,7 @@
 适用于 [AlanGuo/FreeHand 的 personal 分支](https://github.com/AlanGuo/FreeHand/tree/personal) 和 macOS 交互式 CLI。
 个人版保留默认模式的模型指令和工具。Plan 和 Side 都限制项目写入，只有 Plan 添加规划指令。
 
-**用量监控版本为 Freehand v0.1.6 · personal v21（上游 `e8dfbed`）。**
+**Tab 排队版本为 Freehand v0.1.6 · personal v23（上游 `d1b0e38`）。**
 已包含[官方 v0.1.6](https://github.com/microsoft/FreeHand/releases/tag/v0.1.6) 的发布提交 `e4bfb39`。
 启动横幅显示实际安装的个人版号。`freehand --version` 只显示上游版本。
 
@@ -19,9 +19,19 @@
 | 公式 | 常见 LaTeX 公式转为可复制的 Unicode，支持跨行公式和结论框，未知命令保留原文 | [公式](scripts/freehand-update/formulas.py) |
 | Plan | Shift+Tab 或 `/plan` 手动切换。底栏常驻 Plan，菜单、帮助和临时提示均保留标识 | [交互与权限](tests/test_plan_personal.py) |
 | Side | 主任务运行时用 `/side 问题` 开启独立对话，Alt+S 切换焦点 | [分屏测试](tests/test_side_personal.py) |
+| 消息排队 | 忙时 Tab 排队，空输入框按 ↑ 取回编辑 | [队列测试](tests/test_tab_personal.py) |
 | 追加消息 | 主会话流式输出时，服务端开始续答后，追问显示在续答前。新记录按相同顺序回放 | [时间轴](tests/test_steering.py) |
 | Token 用量 | 底栏显示上一轮消耗，`/usage` 看明细，`/usage today` 看当天汇总 | [用量测试](tests/test_usage_personal.py) |
 | 个人版号 | 启动横幅显示上游版本和个人构建号，升级日志另列提交号 | [横幅](tests/test_terminal.py) |
+
+### 消息排队
+
+主窗口工作时，Enter 追加到当前任务，Tab 将普通消息留到当前任务完成后单独发送。
+多条 Tab 消息按顺序逐轮执行。主窗口与 Side 分开排队。空闲时 Tab 直接发送普通消息。
+补全菜单打开时 Tab 仍用于补全。Tab 不执行斜杠命令和 Shell 命令。
+
+输入框为空时，按 ↑ 取回队尾消息，编辑期间原稿不会发送。改好后按 Tab 重新排队。
+中断或失败时，未发送的消息退回输入框，排在正在输入的草稿前。队列只保存在当前进程内。
 
 ### Token 用量
 
@@ -96,6 +106,8 @@ v8 的 158 项测试来自下方命令中的前六个测试文件。结果仅适
 
 | 个人版 | 提交 | 变化 |
 | --- | --- | --- |
+| v23 | 消息排队 | Tab 排队，↑ 取回编辑，中断或失败退回草稿 |
+| v22 | 上游 `d1b0e38` | 合入上游 33 个提交，保留分屏、追问顺序及用量监控 |
 | v21 | Token 用量 | 新增底栏、会话请求明细及按本地日期汇总的 Main 和 Side 用量 |
 | v20 | Side 持久化 | 每个主会话保存一个 Side，关闭保留历史，`/side clear` 删除 |
 | v19 | 跨屏选区 | 支持 Shift+单击和 Shift+拖动，从之前的起点向前或向后选择并复制 |
