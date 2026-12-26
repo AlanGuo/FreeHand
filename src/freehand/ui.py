@@ -584,14 +584,14 @@ def _wrap(self: Text, console: Console, width: int, **kwargs: Any) -> Lines:
 Text.wrap = _wrap  # type: ignore[method-assign]
 
 
-def gutter(console: Console, mark: Text, body: Any, rest: Text | None = None) -> Text:
+def gutter(console: Console, mark: Text, body: Any, rest: Text | None = None, *, inset: int = 0) -> Text:
     """*body* rendered beside *mark* (before its first line) and *rest* (before the others; blank by default),
     without padding: no trailing spaces, and no blank lines above or below (rich puts them around lists and tables)."""
     rest = rest if rest is not None else Text(" " * mark.cell_len)
     screen = isinstance(console.file, tui.ScreenLog)
     rows = []
     minimum = 1 if isinstance(body, Md) and r"\boxed" in body.markup else 10
-    options = console.options.update(width=max(console.width - mark.cell_len, minimum))
+    options = console.options.update(width=max(console.width - mark.cell_len - inset, minimum))
     for line in console.render_lines(body, options, pad=False):
         segs = [seg for seg in line if not seg.control]
         while segs and not segs[-1].text.rstrip() and not _shaded(segs[-1]):
@@ -709,6 +709,7 @@ class Renderer:
         self.logc: Any = None                # the full screen's LogConsole: lets a retry take a cut reply back
         self.call_state: tuple[Any, ...] | None = None
         self.previewed: list[str] = []
+        self.question_titles: dict[str, set[str]] = {}
         self.set_theme(style.detect(theme))
 
     def paint_spinner(self, frame: str, words: str) -> str:
@@ -1046,17 +1047,46 @@ class Renderer:
         self.close_line()
         self.gap("user")
         lines = text.splitlines() or [""]
-        if len(lines) > 12:            # the end stays in sight: a question asked after a long paste is there
+        header = re.fullmatch(r"Reply to ([0-9a-f]{12}):", lines[0])
+        titles = self.question_titles.pop(header[1], set()) if header else set()
+        if titles and len(lines) > 1 and (lines[1] in titles or lines[1] == "Skipped."):
+            lines = lines[1:]
+        else:
+            titles = set()
+        if len(lines) > 12:
             lines = lines[:6] + [f"… {len(lines) - 9} more lines"] + lines[-3:]
-        body = Text("\n".join(clean(line) for line in lines), style="bold")
+        screen = isinstance(self.c.file, tui.ScreenLog)
+        parts: list[tuple[bool, Text]] = []
+        for line in lines:
+            quote = line in titles
+            if quote:
+                titles.remove(line)
+            if quote or not parts or parts[-1][0]:
+                parts.append((quote, Text(style="dim" if quote else "bold")))
+            else:
+                parts[-1][1].append("\n")
+            parts[-1][1].append(clean(line))
         for label in attachments or []:
-            body.append("\n⎿  " + label, style="dim")
-        # a shaded band across the full width sets what you sent apart from the thread (the input stays clear)
+            parts[-1][1].append("\n⎿  " + label, style="dim")
+
         def band_() -> Text:
             band = Text(style="band")
-            for i, line in enumerate(gutter(self.c, Text(" › ", style="accent.bold"), body).split("\n")):
-                line.pad_right(max(self.c.width - line.cell_len, 0))
-                band.append_text(Text("\n") + line if i else line)
+            blank = (tui.BOX_END if screen else "") + " " * self.c.width
+            if screen:
+                band.append(blank + "\n")
+            for i, (quote, body) in enumerate(parts):
+                if i:
+                    band.append("\n" + blank + "\n")
+                bar = Text(" │ ", style="rule")
+                mark = bar if quote else Text(" › ", style="accent.bold")
+                rows = gutter(self.c, mark, body, bar if quote else None, inset=2 if screen else 0)
+                for j, line in enumerate(rows.split("\n")):
+                    if j:
+                        band.append("\n")
+                    line.pad_right(max(self.c.width - line.cell_len, 0))
+                    band.append_text(line)
+            if screen:
+                band.append("\n" + blank)
             return band
         self.c.print(Deferred(band_, tag="user"), no_wrap=True, crop=True)
         self.in_turn = True
@@ -1164,7 +1194,11 @@ class Renderer:
         self.tool_file, self.heard = None, True
         if name == "request_user_input":
             status, detail = questions.receipt(result)
-            if status != "Asked":
+            if status == "Asked":
+                key = json.loads(result).get("request_id")
+                if key:
+                    self.question_titles[key] = {q["title"] for q in args.get("questions", [])}
+            else:
                 self.notice(detail, "dim" if status else "err")
             return
         if name == "bash" and self.live and self.group:
@@ -1907,6 +1941,8 @@ class Interactive:
             with self.pt_input.raw_mode():
                 try:
                     self.terminal_theme.set_auto(self.theme_setting not in style.PALETTES)
+                    if self.terminal_theme.auto and not any(style._asked):
+                        self.terminal_theme.refresh()
                     return self.loop(patch_stdout)
                 finally:
                     self.terminal_theme.close()

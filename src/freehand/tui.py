@@ -563,7 +563,8 @@ class LogConsole:
     def marks(self) -> list[int]:
         """The log lines your messages start on."""
         with self.lock:
-            return [self.starts[i] for i, (objects, _) in enumerate(self.blocks)
+            # Skip the shaded top padding so navigation lands on the first text row.
+            return [self.starts[i] + 1 for i, (objects, _) in enumerate(self.blocks)
                     if any(getattr(o, "tag", "") == "user" for o in objects)]
 
     def reflow(self, width: int, force: bool = False) -> None:

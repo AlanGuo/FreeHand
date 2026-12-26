@@ -89,7 +89,8 @@ class Output(DummyOutput):
 
 @pytest.mark.parametrize("mode,subscribes,owns", [("0", False, False), ("1", True, False), ("2", True, True),
                                                  ("3", True, False), ("4", False, False), ("9", False, False)])
-def test_negotiation_and_cleanup_restore_the_original_mode(mode, subscribes, owns):
+def test_negotiation_and_cleanup_restore_the_original_mode(mode, subscribes, owns, monkeypatch):
+    monkeypatch.delenv("TMUX", raising=False)
     original = Vt100Parser(lambda key: None)
     inp, output, changes = SimpleNamespace(vt100_parser=original), Output(), []
     monitor = TerminalTheme(inp, output, changes.append)
@@ -426,3 +427,46 @@ def test_other_keyboard_mouse_and_cursor_input_is_unchanged(data):
             current.feed(data[split:])
             current.flush()
         assert [(k.key, k.data) for k in keys] == [(k.key, k.data) for k in expected]
+
+
+@pytest.mark.parametrize("index,expected", [(231, "light"), (255, "light"), (16, "dark"), (234, "dark")])
+def test_indexed_background_fallback(monkeypatch, index, expected):
+    monkeypatch.setattr(style, "_asked", [None])
+    monkeypatch.setenv("COLORFGBG", f"0;{index}")
+    assert style.detect() == expected
+    assert style.detect("light") == "light"
+
+
+def test_tmux_refresh_also_queries_outer_terminal(monkeypatch):
+    monkeypatch.setenv("TMUX", "test")
+    output = Output()
+    monitor = TerminalTheme(SimpleNamespace(vt100_parser=Vt100Parser(lambda k: None)), output, lambda name: None)
+    monitor.refresh()
+    assert output.writes == ["\x1b]11;?\x1b\\", "\x1bPtmux;\x1b\x1b]11;?\x07\x1b\\"]
+
+
+def test_padded_user_reply_reflows_and_recolors_without_changing_history():
+    log = tui.ScreenLog()
+    console = Console(file=log, force_terminal=True, color_system="truecolor", width=42)
+    history = tui.LogConsole(console, log)
+    renderer = ui.Renderer(console, theme="light")
+    renderer.replay({"kind": "request_user_input", "args": {"questions": [{"title": "如何部署？"}]},
+                     "result": {"result": '{"status":"pending","request_id":"93d6e74a128a"}'}})
+    entry = {"kind": "user", "text": "Reply to 93d6e74a128a:\n如何部署？\n先备份，再部署\n保留副本"}
+    renderer.replay(entry)
+    assert entry["text"].startswith("Reply to 93d6e74a128a:")
+    for theme, width in [("light", 42), ("dark", 24)]:
+        renderer.set_theme(theme)
+        history.reflow(width, force=True)
+        rows = ["".join(t for _, t in log._parse(line)).rstrip() for line in log.lines[:-1]]
+        assert rows == ["", " │ 如何部署？", "", " › 先备份，再部署", "   保留副本", ""]
+        assert log._bounds(3)[0] == 3
+        band = console.get_style("band")
+        assert band.color.triplet.hex == style.PALETTES[theme]["text"].lower()
+        assert band.bgcolor.triplet.hex == style.PALETTES[theme]["band"].lower()
+        assert all("48;2;" in line for line in log.lines[:-1])
+    renderer.user("Reply to 123456789abc:\n手写内容")
+    rows = ["".join(t for _, t in log._parse(line)).strip() for line in log.lines[-5:-2]]
+    assert " ".join(rows) == "› Reply to 123456789abc: 手写内容"
+    history.reflow(42)
+    assert "Reply to 123456789abc:" in "".join(log.lines)

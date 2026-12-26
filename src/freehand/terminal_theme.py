@@ -1,6 +1,7 @@
 """Terminal appearance reports share the keyboard's input stream, including while a picker is open."""
 from __future__ import annotations
 
+import os
 import re
 from typing import Any, Callable
 
@@ -101,6 +102,9 @@ class TerminalTheme:
 
     def refresh(self) -> None:
         self.write("\x1b]11;?\x1b\\")
+        if os.environ.get("TMUX"):
+            # Ask the outer terminal too when the server allows passthrough.
+            self.write("\x1bPtmux;\x1b\x1b]11;?\x07\x1b\\")
 
     def report(self, match: re.Match[str]) -> None:
         scheme, mode, background = match.groups()
