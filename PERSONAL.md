@@ -3,8 +3,8 @@
 适用于 [AlanGuo/FreeHand 的 personal 分支](https://github.com/AlanGuo/FreeHand/tree/personal) 和 macOS 交互式 CLI。
 个人版保留默认模式的模型指令和工具。Plan 和 Side 都限制项目写入，只有 Plan 添加规划指令。
 
-**消息样式版本为 Freehand v0.1.6 · personal v25（上游 `faaeec5`）。**
-已包含[官方 v0.1.6](https://github.com/microsoft/FreeHand/releases/tag/v0.1.6) 的发布提交 `e4bfb39`。
+**Freehand v0.2.0 · personal v26（上游 `6812004`）。**
+已包含[官方 v0.2.0 Preview](https://github.com/microsoft/FreeHand/releases/tag/v0.2.0) 的发布提交 `51617ce` 和此后 7 个 main 提交。
 启动横幅显示实际安装的个人版号。`freehand --version` 只显示上游版本。
 
 ## 功能与验证入口
@@ -95,6 +95,7 @@ Side 的 Bash 限制项目和主会话目录写入。两侧仍读取同一份工
 | v0.1.6 后的 main `deb5893` | v8 加 4 个上游提交 | 仅在临时副本试合并。无文本冲突，六组自检和 158 项定向测试通过，未安装 |
 | v0.1.6 后的 main `7baf3e5` | v11 | 已解决两处文件冲突。非编辑安装包通过七组自检和 294 项定向测试 |
 | v0.1.6 后的 main `e8dfbed` | v17 | 合并后通过七组自检和 320 项定向测试，6 项跳过 |
+| v0.2.0 后的 main `6812004` | v26 | 解决 `ui.py` 的导入冲突，同时保留更新提醒和用量监控。上游模型切换排队在 control 层，CLI 仍由 Tab 排队。346 项定向测试及七组个人版自检通过 |
 
 v8 的六组自检指上表前六个脚本。v10 起另加 Side 自检。其中 `check.py` 还覆盖 Plan 的只读限制、卡片和底栏。
 v8 的 158 项测试来自下方命令中的前六个测试文件。结果仅适用于表中提交和测试环境，
@@ -107,6 +108,7 @@ v8 的 158 项测试来自下方命令中的前六个测试文件。结果仅适
 
 | 个人版 | 提交 | 变化 |
 | --- | --- | --- |
+| v26 | 上游 `6812004` | 升级至 v0.2.0，保留所有个人版功能，已安装个人版的更新提醒指向 `freehand-update` |
 | v25 | 上游 `faaeec5` | 合并上游异步主题探测和链接去重，保留个人版消息样式、tmux 探测和公式 |
 | v24 | 消息样式 | 配套前景色和底色，增加留白，按提问记录区分引用和回答，增强自动主题探测 |
 | v23 | 消息排队 | Tab 排队，↑ 取回编辑，中断或失败退回草稿 |
@@ -151,13 +153,14 @@ Plan 只读保护和计划卡片。相关提交可用 `git log --first-parent --
 
 ## 升级和故障处理
 
+官方 `freehand update` 不执行个人分支合并。个人版使用带连字符的 `freehand-update`。
 首次安装见[安装说明](scripts/freehand-update/README.md)。日常运行 `freehand-update`，成功后重启 CLI。
 [升级脚本](scripts/freehand-update/freehand-update) 在专用目录同步 fork，再合并微软的 **main**，
 因此可能包含最新发布标签之后的提交。它先用 Python 3.12 和锁定依赖完成七组自检，
 有新合并时推送到 fork 的 `personal`，最后安装本机工具。不会自动改写本文或运行完整定向测试。
 
 **只检查兼容性时**，在独立副本中试合并，避免运行会推送和安装的升级命令。
-以下示例检查上游开发线。复查官方发布版时可把 `upstream` 改成 `refs/tags/v0.1.6`。
+以下示例检查上游开发线。复查官方发布版时可把 `upstream` 改成 `refs/tags/v0.2.0`。
 合并失败时先查看 `git status`，不要继续测试带冲突标记的代码。
 
 ```sh

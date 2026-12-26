@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -85,6 +86,31 @@ def project(tmp_path):
     c = Client(tmp_path / "project")
     yield c
     c.close()
+
+
+def test_the_overview_asks_git_once_where_a_folder_is(tmp_path, client, monkeypatch):
+    """Trust, the project's key and whether there is a repository all follow from one answer. Each question is a
+    git process, which an old Windows machine takes a third of a second to start, on every sidebar refresh (#1083)."""
+    repo, plain = tmp_path / "repo", tmp_path / "plain"
+    inner = repo / "pkg"
+    inner.mkdir(parents=True)
+    plain.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    session.set_trust(inner, True)                 # recorded for the repository, not the folder inside it
+    session.set_trust(plain, False)
+    expected = {folder: (session.project_key(folder), session.trust(folder)) for folder in (inner, plain)}
+    assert expected[inner] == (str(repo.resolve()), True) and expected[plain] == (str(plain.resolve()), False)
+    asked, real = [], session.git_root
+    monkeypatch.setattr(session, "git_root", lambda cwd: asked.append(cwd) or real(cwd))
+    for folder, git in ((inner, True), (plain, False)):
+        del asked[:]
+        status, state = client.request("/api/state?cwd=" + urllib.parse.quote(str(folder)))
+        assert status == 200 and len(asked) == 1, asked
+        assert (state["project"], state["trust"], state["git"]) == (*expected[folder], git)
+    del asked[:]
+    status, state = client.request("/api/state?no_project=1")
+    assert status == 200 and asked == []
+    assert (state["project"], state["trust"], state["git"]) == (None, None, False)
 
 
 def test_a_session_started_in_the_web_interface_is_told_how_to_show_images(tmp_path, client):
@@ -667,6 +693,15 @@ def test_additional_directories_are_scoped_to_the_project_and_used_for_file_ment
     assert project.request(endpoint, {"session": d.name, "path": str(reference), "remove": True}) == (
         200, {"directories": []})
     assert project.request("/api/files?q=notes")[1]["files"] == ["notes.md"]
+
+
+def test_a_file_reached_through_two_folders_is_offered_once(project):
+    cwd = project.hub.cwd
+    (cwd / "docs").mkdir()
+    (cwd / "docs" / "guide.md").write_text("")
+    (cwd / "guide.txt").write_text("")
+    assert project.request("/api/additional-directories", {"path": "docs"})[0] == 200
+    assert project.request("/api/files?q=guide")[1]["files"] == ["guide.txt", "docs/guide.md"]
 
 
 def test_a_session_is_exported_and_deleted_and_files_are_found_for_a_mention(project):
@@ -1609,6 +1644,54 @@ def test_queue_waits_for_the_turn_but_steer_reaches_its_next_step(project, monke
     finally:
         release.set()
         srv.close()
+
+
+def test_queued_turns_use_the_model_and_effort_chosen_mid_turn(project, monkeypatch):
+    srv = FakeResponses([[say("First.")], [say("Second.")], [say("Third.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.save_setting("model", "gpt-6-astra")
+        session.save_setting("reasoning_effort", "medium")
+        session.set_trust(project.hub.cwd, True)
+        c = project.hub.create(project.hub.cwd)
+        original = c.agent.call_model
+
+        def call_model():
+            if not srv.requests:
+                c.configure("model", "gpt-6.3-astra")
+                c.configure("reasoning_effort", "high")
+                c.send("second", mode="queue")
+                c.send("third", mode="queue")
+            return original()
+
+        monkeypatch.setattr(c.agent, "call_model", call_model)
+        c.send("first")
+        c.worker.join(10)
+        assert [(r["model"], r["reasoning"]["effort"]) for r in srv.requests] == [
+            ("gpt-6-astra", "medium"), ("gpt-6.3-astra", "high"), ("gpt-6.3-astra", "high")]
+        assert [e["type"] for e in c.buffer if e["type"] in ("user", "idle")] == ["user", "user", "user", "idle"]
+        state = [e["state"] for e in c.buffer if e["type"] == "queue_changed"][-1]
+        assert state["busy"] and not state["pending"] and state["reasoning_effort"] == "high"
+    finally:
+        srv.close()
+
+
+def test_failed_model_switch_returns_followups_instead_of_sending_to_the_old_model(project, monkeypatch):
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    c.agent.cfg["gateway"] = {"api_base": "http://localhost"}
+
+    def reject_switch(*args, **kwargs):
+        raise ValueError("cannot switch providers")
+
+    monkeypatch.setattr(c.agent, "switch_api", reject_switch)
+    monkeypatch.setattr(c, "turn", lambda text, images: True)
+    c.busy = True
+    c.configure("model", "claude-opus-5-5")
+    c.send("follow-up", mode="queue")
+    c.work("start", [])
+    assert [e["texts"] for e in c.buffer if e["type"] == "returned"] == [["follow-up"]]
+    assert [e["problem"] for e in c.buffer if e["type"] == "idle"] == ["cannot switch providers"]
 
 
 def test_overview_advertises_supported_message_modes(client):
