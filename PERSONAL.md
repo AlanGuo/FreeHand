@@ -3,7 +3,7 @@
 适用于 [AlanGuo/FreeHand 的 personal 分支](https://github.com/AlanGuo/FreeHand/tree/personal) 和 macOS 交互式 CLI。
 个人版保留默认模式的模型指令和工具。Plan 和 Side 都限制项目写入，只有 Plan 添加规划指令。
 
-**消息样式版本为 Freehand v0.1.6 · personal v24（上游 `d1b0e38`）。**
+**消息样式版本为 Freehand v0.1.6 · personal v25（上游 `faaeec5`）。**
 已包含[官方 v0.1.6](https://github.com/microsoft/FreeHand/releases/tag/v0.1.6) 的发布提交 `e4bfb39`。
 启动横幅显示实际安装的个人版号。`freehand --version` 只显示上游版本。
 
@@ -107,6 +107,7 @@ v8 的 158 项测试来自下方命令中的前六个测试文件。结果仅适
 
 | 个人版 | 提交 | 变化 |
 | --- | --- | --- |
+| v25 | 上游 `faaeec5` | 合并上游异步主题探测和链接去重，保留个人版消息样式、tmux 探测和公式 |
 | v24 | 消息样式 | 配套前景色和底色，增加留白，按提问记录区分引用和回答，增强自动主题探测 |
 | v23 | 消息排队 | Tab 排队，↑ 取回编辑，中断或失败退回草稿 |
 | v22 | 上游 `d1b0e38` | 合入上游 33 个提交，保留分屏、追问顺序及用量监控 |
