@@ -1066,7 +1066,9 @@ class InputArea:
                  log: "ScreenLog | None" = None, vim: bool = False, parent: InputArea | None = None) -> None:
         self.host, self.commands, self.files, self.needs_arg = host, commands, files, needs_arg
         self.skills: list[str] = []            # "/name" of each skill, offered in the middle of a message
+        self.browsing_history = False
         self.buffer = InputBuffer(history=history, multiline=True, on_text_changed=lambda _: self._text_changed())
+        self.buffer.on_cursor_position_changed += self._leave_history
         self.answer = Buffer(multiline=False)
         self.question: dict[str, Any] | None = None
         self.answers: list[str] = []
@@ -1306,6 +1308,7 @@ class InputArea:
         return self is self.root and self.buffer.text.startswith("!")
 
     def _text_changed(self) -> None:
+        self.browsing_history = False
         self.menu_closed = False
         self.help = False
         self.menu, self.menu_at = self._suggest(self.buffer.document.text_before_cursor), 0
@@ -1404,6 +1407,50 @@ class InputArea:
             out.append(("class:accent" if active else "class:dim", ("\n   ● " if active else "\n   ○ ") + text))
         hint = "↑↓ select or type" if q.get("options") else "Type your answer"
         return out + [("class:dim", f"\n   {hint} · Enter confirm · F3 skip request · Esc back")]
+
+    def _leave_history(self, _: Buffer) -> None:
+        self.browsing_history = False
+
+    def _vertical(self, step: int) -> None:
+        buf = self.buffer
+        if not buf.text or (self.browsing_history and not buf.selection_state):
+            if step < 0:
+                buf.history_backward(-step)
+            else:
+                buf.history_forward(step)
+            # Changing the history index fires _text_changed. Only arrows re-enter browsing.
+            self.browsing_history = bool(buf.text)
+            return
+
+        # Match Window's cell wrapping, including the trailing cursor cell and ShellMark's extra space.
+        width = max(4, self._width())
+        shell = self.shell_mode()
+        mark = 2 if buf.text.startswith("!!") else 1
+        x = 0 if shell else 2
+        rows: list[list[tuple[int, int]]] = [[]]
+        row = column = 0
+        for i, ch in enumerate(buf.text + "\n"):
+            if shell and i == mark:
+                x += 1
+            size = 1 if ch == "\n" else get_cwidth(ch)
+            if x + size > width:
+                rows.append([])
+                x = 2
+            if i > buf.cursor_position and len(rows) - 1 > row + step:
+                break
+            rows[-1].append((x, i))
+            if i == buf.cursor_position:
+                row, column = len(rows) - 1, x
+            if ch == "\n" and i < len(buf.text):
+                rows.append([])
+                x = 2
+            else:
+                x += size
+        target = row + step
+        if 0 <= target < len(rows):
+            goal = column if buf.preferred_column is None else buf.preferred_column
+            buf.cursor_position = min(rows[target], key=lambda cell: abs(cell[0] - goal))[1]
+            buf.preferred_column = goal
 
     def _bindings(self) -> KeyBindings:
         kb = KeyBindings()
@@ -1554,11 +1601,11 @@ class InputArea:
 
         @kb.add("up", filter=~menu & ~(empty & taking) & typing & ~helping)
         def _(event: Any) -> None:
-            self.buffer.auto_up(count=event.arg)
+            self._vertical(-event.arg)
 
         @kb.add("down", filter=~menu & typing & ~helping)
         def _(event: Any) -> None:
-            self.buffer.auto_down(count=event.arg)
+            self._vertical(event.arg)
 
         @kb.add("escape", "enter", filter=typing)
         @kb.add("c-j", filter=typing)

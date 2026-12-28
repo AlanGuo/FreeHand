@@ -39,7 +39,7 @@ with create_pipe_input() as pipe, patch.object(session, "model_efforts", return_
         return True
     host.defer_message = enqueue
     host.take_back = host.deferred.pop
-    pipe.send_text("\t\x1b[A edited\r")
+    pipe.send_text("\t\x1b[A\x1b[A edited\r")
     assert area.read("queued") == "queued edited" and not host.deferred
     host.busy = False
     pipe.send_text("\t")

@@ -3,7 +3,7 @@
 适用于 [AlanGuo/FreeHand 的 personal 分支](https://github.com/AlanGuo/FreeHand/tree/personal) 和 macOS 交互式 CLI。
 个人版保留默认模式的模型指令和工具。Plan 和 Side 都限制项目写入，只有 Plan 添加规划指令。
 
-**Freehand v0.2.0 · personal v26（上游 `6812004`）。**
+**Freehand v0.2.0 · personal v27（上游 `6812004`）。**
 已包含[官方 v0.2.0 Preview](https://github.com/microsoft/FreeHand/releases/tag/v0.2.0) 的发布提交 `51617ce` 和此后 7 个 main 提交。
 启动横幅显示实际安装的个人版号。`freehand --version` 只显示上游版本。
 
@@ -14,6 +14,7 @@
 | 用户消息 | 全屏上下各留一行，问题和回答分段。用 `/theme auto` 重新探测背景，终端无响应时可手动选 light 或 dark | [终端主题](tests/test_terminal_theme.py) |
 | 中文选区 | 拖选或单击起点，滚动后 Shift+单击终点，松开自动复制 | [选区](scripts/freehand-update/selection.py) |
 | 推理等级 | 空闲时按 Shift+↑ / ↓，在当前模型支持的等级间切换 | [快捷键](scripts/freehand-update/check.py) |
+| 方向键 | 空输入框按 ↑ 浏览历史或取回队列。编辑时 ↑/↓ 按屏幕行移动，支持中文自动折行 | [方向键测试](tests/test_arrows_personal.py) |
 | 输入框复制 | 全屏模式下用鼠标选中草稿，松开即复制 | [复制](scripts/freehand-update/input_copy.py) |
 | 滚动条 | 向上回看时显示低对比度滚动条，保留新消息提示，回到底部隐藏 | [滚动](scripts/freehand-update/scrollbar.py) |
 | 图片预览 | Ctrl+V 粘贴截图或 Finder 图片文件。优先读取图片原件，缩略图与草稿之间留一行 | [预览](scripts/freehand-update/previews.py) |
@@ -108,6 +109,7 @@ v8 的 158 项测试来自下方命令中的前六个测试文件。结果仅适
 
 | 个人版 | 提交 | 变化 |
 | --- | --- | --- |
+| v27 | 输入框方向键 | 草稿首尾不再切换历史。浏览历史时移动光标或修改文字会返回编辑模式 |
 | v26 | 上游 `6812004` | 升级至 v0.2.0，保留所有个人版功能，已安装个人版的更新提醒指向 `freehand-update` |
 | v25 | 上游 `faaeec5` | 合并上游异步主题探测和链接去重，保留个人版消息样式、tmux 探测和公式 |
 | v24 | 消息样式 | 配套前景色和底色，增加留白，按提问记录区分引用和回答，增强自动主题探测 |
