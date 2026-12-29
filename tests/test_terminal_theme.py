@@ -517,13 +517,15 @@ def test_padded_user_reply_reflows_and_recolors_without_changing_history():
     for theme, width in [("light", 42), ("dark", 24)]:
         renderer.set_theme(theme)
         history.reflow(width, force=True)
-        rows = ["".join(t for _, t in log._parse(line)).rstrip() for line in log.lines[:-1]]
+        start = log.marks()[-1] - 1
+        assert "如何部署？" in "".join(log.lines[:start])
+        rows = ["".join(t for _, t in log._parse(line)).rstrip() for line in log.lines[start:-1]]
         assert rows == ["", " │ 如何部署？", "", " › 先备份，再部署", "   保留副本", ""]
-        assert log._bounds(3)[0] == 3
+        assert log._bounds(start + 3)[0] == 3
         band = console.get_style("band")
         assert band.color.triplet.hex == style.PALETTES[theme]["text"].lower()
         assert band.bgcolor.triplet.hex == style.PALETTES[theme]["band"].lower()
-        assert all("48;2;" in line for line in log.lines[:-1])
+        assert all("48;2;" in line for line in log.lines[start:-1])
     renderer.user("Reply to 123456789abc:\n手写内容")
     rows = ["".join(t for _, t in log._parse(line)).strip() for line in log.lines[-5:-2]]
     assert " ".join(rows) == "› Reply to 123456789abc: 手写内容"

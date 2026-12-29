@@ -83,7 +83,8 @@ npm run app        # desktop/dist/mac-arm64/Freehand.app (or the unpacked app fo
 frameworks can load without a Developer ID team. Do not distribute this build as a signed release.
 A reply that finishes while the app is in the background is announced by Freehand's own card in the top right
 corner (`notice.js`, `notice.html`), not a system notification: macOS delivers none to a build without an Apple
-team signature. A click on the card opens its session.
+team signature. A click on the card opens its session. These cards are on by default. Turn them off under
+**Settings → General → Notifications → When a reply is ready** without disabling the Dock or taskbar count.
 
 ## Build installers
 
@@ -98,9 +99,16 @@ and `UV_PYTHON=3.12` before syncing the environment and building.
 npm run dist       # macOS dmg/zip, Linux AppImage/deb/rpm or Windows x64 NSIS, in desktop/dist/
 ```
 
+The macOS disk image opens as a window with the slogan above `Freehand.app` and the `Applications` link. The slogan
+is the background picture, `build/dmg-background.tiff`, and Finder gives the window the picture's size. The picture
+is a dot file in the volume, so `dmg.contents` also gives it a place below the window: a Finder that shows hidden
+files would otherwise lay it out beside the application. The volume has no icon of its own for the same reason.
+The two icons sit high enough to stay in view when Finder adds its tab, path and status bars to the window.
+
 `build/icon.png` is the logo's square icon, edge to edge, for Linux and Windows. `build/icon-mac.png` is the same
 icon at 824 of 1024 pixels with a soft shadow, the margin every macOS icon has: without it the Dock's icon looks
-larger than its neighbours. Both are generated from `src/freehand/web/favicon.svg`;
+larger than its neighbours. Both are generated from `src/freehand/web/favicon.svg`, and the disk image's background
+from the welcome page's lettering, `src/freehand/web/welcome-tagline.svg`;
 regenerate them from the repository root with `uv run --no-project desktop/scripts/render-icons.py`.
 
 For signed distribution, supply your Developer ID and notarization credentials and run the explicit release
@@ -116,8 +124,8 @@ merely building an installer does not establish a working public update feed.
 - `lastFolder()` and `rememberFolder(folder)`: read and save the selected project, with `null` for **No project**.
 - `onCommand(listener)`: the application menu. File has New Session (`⌘N`), Open Folder… (`⌘O`) and Go Anywhere
   (`⌘K`, the same switcher as the page); Settings… (`⌘,`) is in the app menu on macOS and in File elsewhere.
-- `attention()`: called when a turn ends while the window is not in front; the Dock icon gets a dot (the taskbar
-  entry flashes on Windows and Linux) until the window is looked at again.
+- `attention()`: when a turn ends in the background, the macOS Dock and Windows taskbar show a count on the app
+  icon (up to `99+` on Windows). On Linux the taskbar entry flashes. Returning to the window clears the reminder.
 
 On macOS the window has no title bar: its buttons sit over the sidebar and the top edge of the page drags the
 window. The window's size and place are remembered. Links open in the default browser; the window never navigates
@@ -170,23 +178,26 @@ The official repository is fixed in `updates.js` and `scripts/release-updates.js
 
 ### Checking and installing updates
 
-Use **Settings → Help → Check for updates** in an installed release. Installed builds also check once shortly after
-startup; development windows do not check.
+Installed builds check shortly after startup. **Settings → About → Automatic updates** is on by default.
+Turn it off to keep notifications without background downloads or automatic installation. **Check for updates**
+also works on demand.
+Development and smoke builds do not check at startup.
+Background downloads require the matching asset from the official release and verify its byte count and SHA-256
+against the GitHub release API before use. This detects damaged downloads, not a compromised publisher; it is not
+code signing. Windows security policy and Linux authorization can still block installation.
 
-- Signed Mac applications use the ZIP for Apple Silicon or Intel (including Apple Silicon running under Rosetta).
-  The current app and the target must be marked signed. Native macOS validation is completed **before** the local
-  service is stopped; it is not disabled or bypassed. Updates must retain the same signing identity.
-- Ad-hoc signed Mac previews offer the matching official DMG download instead of promising an in-place update.
-  Missing/unsupported packages link to the release page, never a package for another architecture.
-- Installed Linux x64 AppImage/deb builds use their matching native updater. Unpacked builds use manual downloads.
-- RPM builds offer the matching RPM download for manual installation with dnf; they do not switch package formats.
-- Windows builds offer the matching installer download. Close Freehand before running it.
-- Downloading and restarting each require a separate confirmation. **Later** keeps the downloaded update ready for
-  another check during the current app session, without another download. Across app restarts, electron-updater's
-  cache is reused and verified after checking the feed again; the app never silently installs a cached update.
-- Running tasks or integrated terminals block installation. Draft saving and service shutdown must succeed first;
-  errors leave the app open. An installer rejection after shutdown attempts to reconnect the local service, with
-  **Service Health & Recovery** available if that fails. Discovery failures are not reported as “up to date”.
+- Windows x64 runs the per-user NSIS preview installer on idle quit. Linux x64 keeps the installed format:
+  AppImage is replaced at its current path, deb uses apt-get and Fedora RPM uses dnf. The latter two require
+  pkexec and administrator approval. Other Linux builds use manual downloads.
+- Ad-hoc signed Mac previews download the matching DMG. Choose **Show in Finder**, quit Freehand and install
+  manually. After **Later**, **Check for updates** can reveal the verified disk image again.
+- Signed Mac applications keep the separate, confirmed ZIP update path. Both releases must be marked signed.
+  Native signature validation completes before the local service is stopped. Do not change signing identity.
+- Background installation never initiates a quit. A running task or integrated terminal, an incomplete download,
+  failed draft save or refused shutdown defers installation. Closing the window still quits normally. The next
+  startup checks for a current release before reusing any verified cached file.
+- Manual checks retain the existing confirmation dialogs and official download links. Unsupported packages
+  never select another architecture. For a failed installation, use the matching official installer.
 
 **Bootstrapping old previews:** 0.1.0/0.1.1 already shipped with the old updater. Install the first release containing
 this update-chain fix manually; changing the workflow cannot repair code in those installed copies. Developer ID

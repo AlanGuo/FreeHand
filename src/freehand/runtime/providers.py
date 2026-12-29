@@ -361,6 +361,12 @@ class Responses:
             "store": False, "include": ["reasoning.encrypted_content"],
             "stream": bool(cfg.get("stream", True)) or plan,       # a ChatGPT sign-in requires streaming
         }
+        # Astra renders top-level instructions after the last cacheable message. Keep the prefix off the transcript.
+        if (body["model"] == "gpt-6.3-astra" and agent.prompt and not cfg.get("gateway")
+                and str(cfg.get("api_base", self.api_base)).rstrip("/") == self.api_base
+                and not persistent and not getattr(agent, "_compacting", False)):
+            items.insert(0, self.note(agent.prompt))
+            body["instructions"] = ""
         if persistent:
             # A separate summary request must not start its own clock. The task replays its original cutoff.
             if getattr(agent, "_compacting", False):
@@ -1535,6 +1541,7 @@ class Anthropic:
     def send(self, agent: Any, token: str | None, kind: str) -> dict[str, Any]:
         try:
             import anthropic
+            import httpx2
         except ImportError:
             raise HTTPStatusError(400, json.dumps({"error": {"message": "the Anthropic provider needs the anthropic "
                                                              "package: pip install anthropic"}})) from None
@@ -1578,8 +1585,11 @@ class Anthropic:
             agent._check_cancel()
             cause = f" ({exc.__cause__})" if exc.__cause__ else ""     # "Connection refused" is said only there
             raise ConnectionError(f"Anthropic API connection failed: {exc}{cause}") from None
-        except Exception:
+        except Exception as exc:
             agent._check_cancel()                 # a stream closed by cancel() surfaces as some transport error
+            # Once the SDK has returned the stream, its reads can fail without an APIConnectionError wrapper.
+            if isinstance(exc, (httpx2.ReadError, httpx2.ReadTimeout, httpx2.RemoteProtocolError)):
+                raise StreamInterrupted(f"{type(exc).__name__}: {exc}") from None
             raise
         finally:
             try:

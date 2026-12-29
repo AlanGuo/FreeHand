@@ -173,6 +173,13 @@ def test_a_headless_run_does_not_check(publish, isolated_home, tmp_path, monkeyp
 
 
 def test_personal_release_notice_uses_the_fork_updater(publish, monkeypatch):
-    monkeypatch.setattr(updates.brand, "REVISION", "v26")
+    from freehand import managed, pip_updates
+    started = []
+    monkeypatch.setattr(managed, "enabled", lambda: False)
+    monkeypatch.setattr(managed, "allowed", lambda: True)
+    monkeypatch.setattr(pip_updates, "installation", lambda: True)
+    monkeypatch.setattr(pip_updates, "start", started.append)
+    monkeypatch.setattr(updates.brand, "REVISION", "v28")
     assert check()
+    assert not started
     assert updates.notice() == f"Freehand {NEWER} is available: freehand-update"

@@ -88,6 +88,22 @@ def project(tmp_path):
     c.close()
 
 
+def test_the_overview_only_passes_valid_sidebar_limits_to_the_page(client):
+    def limits():
+        status, data = client.request("/api/state")
+        assert status == 200
+        return data["sidebar_limits"]
+
+    assert limits() == {}
+    session.save_setting("web_sidebar_limits", [2, 3, 4])
+    assert limits() == {}
+    session.save_setting("web_sidebar_limits", {"conversations": 1, "projects": server.MAX_LISTED, "other": 5})
+    assert limits() == {"conversations": 1, "projects": server.MAX_LISTED}
+    for invalid in (None, True, 0, -1, 1.5, "3", server.MAX_LISTED + 1):
+        session.save_setting("web_sidebar_limits", {"conversations": invalid, "sessions": 3})
+        assert limits() == {"sessions": 3}
+
+
 def test_the_overview_asks_git_once_where_a_folder_is(tmp_path, client, monkeypatch):
     """Trust, the project's key and whether there is a repository all follow from one answer. Each question is a
     git process, which an old Windows machine takes a third of a second to start, on every sidebar refresh (#1083)."""
@@ -218,6 +234,75 @@ def test_empty_chat_replies_keep_working_or_report_a_persistent_error(project, m
         assert len(srv.requests) == 3 and "no final answer" in end["summary"]
         saved = next(e for e in data["history"] if e["type"] == "turn_end")
         assert saved["status"] == "error" and saved["summary"] == end["summary"]
+
+
+def test_unexpected_model_failure_survives_history_reload_and_can_resume(project, monkeypatch):
+    srv = FakeResponses([[say("Recovered.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        sid = project.request("/api/sessions", {})[1]["id"]
+        at = f"/api/sessions/{sid}"
+        controller = project.hub.controller(sid)
+
+        def fail():
+            raise RuntimeError("private provider diagnostic")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(controller.agent, "call_model", fail)
+            assert project.request(at + "/message", {"text": "check this"})[0] == 200
+            wait_until(lambda: not controller.busy, what="the failed turn")
+        live, = [e for e in controller.buffer if e["type"] == "turn_end"]
+        saved, = [e for e in project.request(at)[1]["history"] if e["type"] == "turn_end"]
+        meta = json.loads((controller.dir / ".state" / "meta.json").read_text())
+        assert saved["status"] == live["status"] == meta["status"] == "error"
+        assert saved["summary"] == live["summary"] == meta["finish_summary"]
+        assert "RuntimeError" in saved["summary"] and "private provider diagnostic" not in saved["summary"]
+        assert saved["turn"] == live["turn"] == meta["turn"] == 1
+        assert project.request(at + "/resume", {"turn": saved["turn"]})[0] == 200
+        wait_until(lambda: not controller.busy, what="recovery")
+        assert len(srv.requests) == 1 and controller.asked_count() == 1
+        assert controller.agent.meta["status"] == "idle"
+    finally:
+        srv.close()
+
+
+def test_resume_only_accepts_the_current_failure_and_never_queues(project, monkeypatch):
+    from freehand.runtime.agent import ModelError
+
+    srv = FakeResponses([[say("Recovered.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        sid = project.request("/api/sessions", {})[1]["id"]
+        at = f"/api/sessions/{sid}"
+        controller = project.hub.controller(sid)
+        original = controller.agent.call_model
+        duplicates = []
+
+        def offline():
+            if controller.agent.meta["turn"] == 2:
+                duplicates.append(project.request(at + "/resume", {"turn": 1})[0])
+            raise ModelError(502, "Offline")
+
+        monkeypatch.setattr(controller.agent, "call_model", offline)
+        assert project.request(at + "/resume", {})[0] == 400
+        assert project.request(at + "/resume", {"turn": 0})[0] == 409
+        assert project.request(at + "/message", {"text": "check this"})[0] == 200
+        wait_until(lambda: not controller.busy, what="the first failure")
+        assert project.request(at + "/resume", {"turn": 1}) == (200, {"result": "started"})
+        wait_until(lambda: not controller.busy, what="the second failure")
+        assert duplicates == [409] and not controller.queued
+        assert project.request(at + "/resume", {"turn": 1})[0] == 409
+        monkeypatch.setattr(controller.agent, "call_model", original)
+        assert project.request(at + "/resume", {"turn": 2})[0] == 200
+        wait_until(lambda: not controller.busy, what="recovery")
+        assert project.request(at + "/resume", {"turn": 2})[0] == 409
+        assert len(srv.requests) == 1
+        assert len(controller.messages()) == controller.asked_count() == 1
+        assert project.request(at + "/rewind", {"n": 0, "what": "conversation"})[1]["history"] == []
+    finally:
+        srv.close()
 
 
 def test_newly_trusted_folder_can_warm_without_a_conversation(project):
@@ -1065,6 +1150,51 @@ def test_an_image_the_model_shows_is_read_only_from_the_work_or_temp_folders(pro
     assert project.request(at + "../../../etc/hosts")[0] == 404
 
 
+def test_reply_images_follow_a_branch_but_not_file_previews_or_other_sessions(project, tmp_path):
+    session.set_trust(project.hub.cwd, True)
+    sid = project.request("/api/sessions", {})[1]["id"]
+    c = project.hub.controller(sid)
+    source = tmp_path / "chart.gif"
+    image = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
+    source.write_bytes(image)
+    c.agent.journal("user", text="Show the chart")
+    c.agent.journal("assistant", turn=1, text=f"![Chart]({source})")
+    c.mine()
+    at = f"/api/sessions/{sid}"
+    preview = "/file?path=" + urllib.parse.quote(str(source))
+    reply = preview + "&reply=1"
+    assert project.raw(at + reply)[1] == image
+    assert not export.stored_images(c.dir)  # Reply images never change the order of user attachments.
+    source.unlink()
+    assert project.request(at + preview)[0] == 404
+    assert project.raw(at + reply)[1] == image
+    other = project.request("/api/sessions", {})[1]["id"]
+    assert project.request(f"/api/sessions/{other}" + reply)[0] == 404
+    status, branch = project.request(at + "/branch", {"n": 0})
+    assert status == 200
+    assert project.raw(f"/api/sessions/{branch['id']}" + reply)[1] == image
+
+
+def test_reply_image_storage_is_optional_and_only_copies_allowed_images(project, monkeypatch):
+    session.set_trust(project.hub.cwd, True)
+    sid = project.request("/api/sessions", {})[1]["id"]
+    c = project.hub.controller(sid)
+    folder = c.dir / control.imagefiles.DIRECTORY
+    at = f"/api/sessions/{sid}/file?reply=1&path="
+    source = project.hub.cwd / "plot.gif"
+    source.write_bytes(b"not an image")
+    assert project.request(at + source.name)[0] == 404
+    assert project.request(at + "/etc/hosts")[0] == 404
+    image = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
+    source.write_bytes(image)
+    with monkeypatch.context() as patch:
+        patch.setattr(c, "IMAGE_FILE_MAX", len(image) - 1)
+        assert project.request(at + source.name)[0] == 413
+    assert not folder.exists()
+    folder.touch()  # No place to save a copy. The source is still usable.
+    assert project.raw(at + source.name)[1] == image
+
+
 def test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link(tmp_path):
     import shutil
     from pathlib import Path as P
@@ -1472,6 +1602,41 @@ def test_two_folders_of_one_name_are_told_apart_by_the_folder_above(tmp_path, cl
     assert names[str(tmp_path.resolve())] == tmp_path.name                    # a name met once stays as it is
 
 
+def test_renaming_a_project_changes_only_its_display_name(tmp_path, client):
+    a, b = (tmp_path.resolve() / parent / "src" / "code" for parent in ("alpha", "beta"))
+    for folder in (a, b):
+        folder.mkdir(parents=True)
+    d = session.create(a, interactive=True)
+    (d / "messages.json").write_text('[{"time": 1}]')
+    client.hub.flag(d.name, "pinned", True)
+    before = (d / "session.json").read_bytes()
+    session.save_setting("web_projects", {"added": [str(b)]})
+    rename = "/api/projects/rename"
+    assert client.request(rename, {"path": str(a / ".." / "code"), "name": "  Atlas  "})[0] == 200
+
+    state = client.request("/api/state?cwd=" + urllib.parse.quote(str(a)))[1]
+    assert (state["cwd"], state["project_name"]) == (str(a), "Atlas")
+    assert state["pinned"][0]["project"] == "Atlas"
+    assert state["sessions"][0]["id"] == d.name
+    assert {p["path"]: p["name"] for p in state["projects"]} == {str(a): "Atlas", str(b): "beta/src/code"}
+    for query in ("atlas", "CODE"):
+        found = client.request("/api/search?q=" + query)[1]
+        assert [(s["id"], s["project"]) for s in found["hits"]] == [(d.name, "Atlas")]
+        assert found["projects"][0]["path"] == str(a)
+        rows = client.request("/api/sidebar?kind=projects&q=" + query)[1]["rows"]
+        assert rows[0]["name"] == "Atlas"
+
+    assert client.request("/api/projects", {"path": str(a), "remove": True})[0] == 200
+    found = client.request("/api/search?q=atlas")[1]  # hiding a folder doesn't hide its conversations
+    assert not found["projects"] and [s["id"] for s in found["hits"]] == [d.name]
+    assert client.request("/api/projects", {"path": str(a)})[0] == 200
+    assert session.load_settings()["web_projects"]["names"] == {str(a): "Atlas"}
+    assert client.request(rename, {"path": str(a), "name": None})[0] == 400
+    assert client.request(rename, {"path": str(a), "name": "  "})[0] == 200
+    assert client.hub.overview(a)["project_name"] == "alpha/src/code"
+    assert a.is_dir() and (d / "session.json").read_bytes() == before
+
+
 def test_stopped_receipt_is_already_idle_and_can_rewind(project, monkeypatch):
     from freehand.runtime.agent import Cancelled
 
@@ -1847,6 +2012,7 @@ def test_a_conversation_opened_while_the_model_writes_has_the_reply_so_far(clien
     say("Half of ")
     said, seq = opened()
     assert said == "Half of "
+    assert client.request(f"/api/sessions/{sid}")[1]["said_turn"] == 1
     say("a reply")
     assert [e["delta"] for e in c.replay_after(seq)] == ["a reply"]      # what follows, neither lost nor repeated
     assert opened()[0] == "Half of a reply"

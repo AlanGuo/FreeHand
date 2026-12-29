@@ -22,7 +22,7 @@ const SCRIPTS = "https://raw.githubusercontent.com/microsoft/FreeHand/main";
 const INSTALL = process.platform === "win32" ? ".\\install.ps1 (in the Windows Beta source folder)"
   : `curl -LsSf ${SCRIPTS}/install.sh | sh`;
 let win = null;
-let unseenTurns = 0;
+let unseenTurns = 0, taskbarArt;
 let serviceBin = null, restarting = null, serviceStale = false;
 let address = null;                                   // the page's address, token included
 let allowedOrigin = null;                             // updated whenever keepServer starts a server on a new port
@@ -121,7 +121,7 @@ function startServer(bin) {
 function keepServer(bin) {
   let misses = 0, checking = false;
   setInterval(async () => {
-    if (!address || !win || restarting || checking) return;
+    if (!address || !win || restarting || checking || applyingUpdate) return;
     checking = true;
     try {
       let replace = false;
@@ -165,8 +165,27 @@ async function pickFolder() {
   return picked.filePaths[0];
 }
 
+// The window's own top edge. macOS: no title bar, the window's buttons sit in the sidebar. Windows: no title bar and
+// no menu bar (its shortcuts still work), only the three window buttons over the page's top strip: the system's light
+// title bar and a white menu bar sat on a dark page. Linux keeps what its desktop draws.
+// The buttons have no background of their own, so the page shows behind them, dimmed with it under a dialog; a
+// colour of theirs stayed a bright block in the corner.
+const TITLE_BAR_HEIGHT = 32, TITLE_BAR_CLEAR = "#00000000";
+function titleBarColors(dark) {
+  return { color: TITLE_BAR_CLEAR, symbolColor: dark ? "#ededef" : "#18181b" };
+}
+function windowChrome(platform, dark) {
+  if (platform === "darwin") return { titleBarStyle: "hiddenInset" };
+  if (platform !== "win32") return {};
+  return { titleBarStyle: "hidden", titleBarOverlay: { ...titleBarColors(dark), height: TITLE_BAR_HEIGHT } };
+}
+
 function buildMenu() {
   const mac = process.platform === "darwin";
+  // Electron's zoomIn answers to Ctrl+Plus, which a keyboard types as Ctrl+Shift+=: zooming out worked and zooming in
+  // did not. Ctrl+= zooms in as it does in a browser, and so do the number pad's keys.
+  const zoomKeys = mac ? [] : [["zoomIn", "CmdOrCtrl+="], ["zoomIn", "CmdOrCtrl+numadd"],
+    ["zoomOut", "CmdOrCtrl+numsub"]].map(([role, accelerator]) => ({ role, accelerator, visible: false }));
   const shortcuts = readState().shortcuts || {};
   const accelerator = (name, fallback) => (shortcuts[name] || fallback).replace("Mod", "CmdOrCtrl");
   const settings = { label: "Settings…", accelerator: accelerator("settings", "Mod+,"), click: () => tell("settings") };
@@ -198,7 +217,7 @@ function buildMenu() {
         click: () => tell("sidebar") },
                                { type: "separator" }, { role: "reload" }, { role: "toggleDevTools" },
                                { type: "separator" },
-                               { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" },
+                               { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, ...zoomKeys,
                                { type: "separator" }, { role: "togglefullscreen" }] },
     { role: "windowMenu" },
     { label: "Help", submenu: [
@@ -243,8 +262,7 @@ function createWindow(url) {
     // resized, the window is the colour of the system's appearance
     minHeight: 480, show: false, title: "Freehand", icon: ICON,
     backgroundColor: nativeTheme?.shouldUseDarkColors ? "#0f0f11" : "#ffffff",
-    // on macOS the page draws its own top edge and the window's buttons sit in the sidebar
-    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" } : {}),
+    ...windowChrome(process.platform, nativeTheme?.shouldUseDarkColors),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false,
                       sandbox: true, backgroundThrottling: !SMOKE },
   });
@@ -255,9 +273,24 @@ function createWindow(url) {
   win.on("close", () => { if (!SMOKE && !win.isFullScreen()) remember({ bounds: win.getNormalBounds() }); });
   win.on("focus", () => {
     notices.clear();
-    unseenTurns = 0;
     if (app.dock) app.dock.setBadge("");
-    win.flashFrame(false);
+    else if (process.platform === "win32") {
+      if (unseenTurns) win.setIcon(ICON);
+    } else win.flashFrame(false);
+    unseenTurns = 0;
+  });
+  win.webContents.on("context-menu", (_, { isEditable, selectionText, editFlags }) => {
+    if (isEditable) {
+      Menu.buildFromTemplate([
+        { role: "undo", enabled: editFlags.canUndo }, { role: "redo", enabled: editFlags.canRedo },
+        { type: "separator" },
+        { role: "cut", enabled: editFlags.canCut }, { role: "copy", enabled: editFlags.canCopy },
+        { role: "paste", enabled: editFlags.canPaste },
+        { type: "separator" }, { role: "selectAll", enabled: editFlags.canSelectAll },
+      ]).popup({ window: win });
+    } else if (selectionText && editFlags.canCopy) {
+      Menu.buildFromTemplate([{ role: "copy" }]).popup({ window: win });
+    }
   });
   // The window shows Freehand's own page and nothing else: links the model writes open in the browser.
   win.webContents.setWindowOpenHandler(({ url: target }) => {
@@ -323,6 +356,18 @@ function createWindow(url) {
       if (url.origin === allowedOrigin) remember({ session: url.hash });
     }
   });
+  // A normal window close can precede before-quit. Keep the renderer alive until its drafts are flushed.
+  win.on("close", (event) => {
+    if (applyingUpdate) { event.preventDefault(); return; }
+    if (!backgroundUpdates?.ready()) return;
+    event.preventDefault();
+    applyingUpdate = true;
+    win.setEnabled(false);
+    backgroundUpdates.apply().finally(() => {
+      applyingUpdate = false;
+      app.quit();
+    });
+  });
   win.on("closed", () => { win = null; notices.close(); });
 }
 
@@ -356,7 +401,18 @@ ipcMain.on("notice-pointer", (event, over) => notices.pointer(event.sender, over
 ipcMain.on("attention", (event) => {                 // a turn ended while the person was looking elsewhere
   if (!trusted(event) || !win || win.isFocused()) return;
   unseenTurns += 1;
-  if (app.dock) app.dock.setBadge(String(unseenTurns)); else win.flashFrame(true);
+  if (app.dock) app.dock.setBadge(String(unseenTurns));
+  else if (process.platform === "win32") {
+    // Windows fixes native overlays at the lower right. Compose the window icon for an upper-right count.
+    taskbarArt ??= nativeImage.createFromPath(ICON).resize({ width: 128 }).toDataURL();
+    win.webContents.send("taskbar-badge", unseenTurns, taskbarArt);
+  } else win.flashFrame(true);
+});
+ipcMain.on("taskbar-badge", (event, count, png) => {
+  // Drawing in the renderer takes a round trip. A focus change or another turn can supersede it.
+  if (process.platform !== "win32" || !trusted(event) || !win || win.isFocused() || !unseenTurns) return;
+  if (count !== unseenTurns || typeof png !== "string" || !png.startsWith("data:image/png;base64,")) return;
+  win.setIcon(nativeImage.createFromDataURL(png));
 });
 
 // A check of a build is an app of its own: with the app's folder it would find the open app's lock and quit at once,
@@ -442,7 +498,7 @@ async function launchWithRecovery() {
         await replayRecovery();
         createWindow(address + (readState().session || ""));
         keepServer(serviceBin);
-        if (!DEVELOPMENT && !SMOKE) setTimeout(() => checkUpdates(), 15000);
+        if (!DEVELOPMENT && !SMOKE) setTimeout(checkAfterLaunch, 15000);
         return;
       } catch (failure) { error = failure.message; }
     } else error = "The bundled CLI is missing. Reinstall Freehand, or choose an existing CLI for development.";
@@ -492,27 +548,74 @@ ipcMain.handle("ack-ui-state", (event, changes) => {
   if (!trusted(event)) throw new Error("Untrusted window");
   recovery.ack(recoveryPath(), changes);
 });
-let installedUpdates = null;
+let installedUpdates = null, backgroundUpdates = null, applyingUpdate = false;
+function updateOptions() {
+  const metadata = require("./package.json");
+  let packageType = process.env.APPIMAGE ? "AppImage" : "";
+  if (process.platform === "linux" && !packageType) {
+    try { packageType = fs.readFileSync(path.join(process.resourcesPath, "package-type"), "utf8").trim(); }
+    catch { /* unpacked Linux builds use manual downloads */ }
+  }
+  return { currentVersion: app.getVersion(), channel: metadata.freehandUpdateChannel,
+    macSigned: metadata.freehandMacSigned === true,
+    platform: process.platform, arch: app.runningUnderARM64Translation ? "arm64" : process.arch, packageType,
+    callService, saveDrafts: async () => {
+      if (!win || win.isDestroyed()) throw new Error("No window to save");
+      const saved = await win.webContents.executeJavaScript(
+        "keepDraft(); saveDrafts(); window.freehandStorage.flush()");
+      if (saved !== true) throw new Error("Drafts were not saved");
+    } };
+}
+
+function automaticUpdates() {
+  const value = readState().automaticUpdates;
+  return value === undefined || value === true;
+}
+function checkAfterLaunch() {
+  if (!win || win.isDestroyed() || installedUpdates || backgroundUpdates) return;
+  return automaticUpdates() ? startBackgroundUpdates() : checkUpdates();
+}
+function startBackgroundUpdates() {
+  if (DEVELOPMENT || SMOKE || installedUpdates || !automaticUpdates()) return;
+  const options = updateOptions();
+  if (options.platform === "darwin" && options.macSigned) return checkUpdates();
+  backgroundUpdates ??= require("./background-updates").createBackground({ ...options,
+    directory: path.join(app.getPath("userData"), "updates"),
+    enabled: () => !installedUpdates && !restarting && automaticUpdates(),
+    reveal: (file) => shell.showItemInFolder(file),
+    showMac: async (version) => {
+      if (!win || win.isDestroyed()) return false;
+      const answer = await dialog.showMessageBox(win, { type: "info", message: `Freehand ${version} downloaded`,
+        detail: "Quit Freehand, then open the disk image and drag Freehand to Applications to finish installing.",
+        buttons: ["Show in Finder", "Later"], cancelId: 1 });
+      return answer.response === 0;
+    },
+  });
+  return backgroundUpdates.check();
+}
+
+ipcMain.handle("automatic-updates", (event, value) => {
+  assertTrusted(event);
+  if (value !== undefined) {
+    if (typeof value !== "boolean") throw new Error("Invalid update preference");
+    remember({ automaticUpdates: value });
+    if (automaticUpdates() !== value) throw new Error("Could not save update preference");
+    if (value) startBackgroundUpdates(); else backgroundUpdates?.clear();
+  }
+  return automaticUpdates();
+});
+
 async function checkUpdates() {
   if (DEVELOPMENT) return { message: "Updates are available in installed releases, not development builds." };
+  if (await backgroundUpdates?.showDownloaded()) return { message: "Open the downloaded disk image to install." };
+  if (backgroundUpdates?.ready()) return { message: "Update downloaded. Quit Freehand when idle to install it." };
   if (!installedUpdates) {
-    const metadata = require("./package.json");
-    let packageType = process.env.APPIMAGE ? "AppImage" : "";
-    if (process.platform === "linux" && !packageType) {
-      try { packageType = fs.readFileSync(path.join(process.resourcesPath, "package-type"), "utf8").trim(); }
-      catch { /* unpacked Linux builds use manual downloads */ }
-    }
     const { createUpdates, prepareMacInstall } = require("./updates");
-    installedUpdates = createUpdates({ currentVersion: app.getVersion(),
-      channel: metadata.freehandUpdateChannel, macSigned: metadata.freehandMacSigned === true,
-      platform: process.platform, arch: app.runningUnderARM64Translation ? "arm64" : process.arch, packageType,
+    installedUpdates = createUpdates({ ...updateOptions(),
       getUpdater: () => require("electron-updater").autoUpdater,
       showDialog: (options) => dialog.showMessageBox(win, options), openExternal: (url) => shell.openExternal(url),
-      callService, prepareInstall: () => prepareMacInstall(require("electron").autoUpdater),
-      recoverService: () => restartService(false), saveDrafts: async () => {
-        if (!win || win.isDestroyed()) throw new Error("No window to save");
-        await win.webContents.executeJavaScript("keepDraft(); saveDrafts(); window.freehandStorage?.flush()");
-      },
+      prepareInstall: () => prepareMacInstall(require("electron").autoUpdater),
+      recoverService: () => restartService(false),
     });
   }
   return installedUpdates();
@@ -520,6 +623,13 @@ async function checkUpdates() {
 ipcMain.handle("check-updates", (event) => {
   if (!trusted(event)) throw new Error("Untrusted window");
   return checkUpdates();
+});
+
+// The page's theme can differ from the system's: the window's buttons on Windows are drawn in the page's ink.
+ipcMain.on("title-bar", (event, symbolColor) => {
+  if (!trusted(event) || process.platform !== "win32" || typeof symbolColor !== "string"
+    || !/^#[0-9a-f]{6}$/i.test(symbolColor)) return;
+  win.setTitleBarOverlay({ color: TITLE_BAR_CLEAR, symbolColor, height: TITLE_BAR_HEIGHT });
 });
 
 ipcMain.handle("set-shortcuts", (event, keys) => {
