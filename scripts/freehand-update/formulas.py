@@ -55,6 +55,17 @@ def streamed(source):
     return "\n".join(line.removeprefix("├─ ").removeprefix(" │  ").rstrip() for line in lines)
 
 
+score = "S250 = (Pₜ/L₂₅₀)⁽²⁰⁄ⁿ⁾−1"
+for exponent in ("20/n", "20 / n", "(20/n)", r"\frac{20}{n}", r"\tfrac{20}{n}"):
+    source = r"\[S250 = (P_t/L_{250})^{" + exponent + r"}−1\]"
+    assert render(source) == streamed(source) == score, exponent
+assert render(r"$x^{\frac{n+1}{2}}$") == "x⁽⁽ⁿ⁺¹⁾⁄²⁾"
+assert render(r"$x^{−20/n}$") == "x⁽⁻²⁰⁄ⁿ⁾"
+assert render(r"$x^{n - 1}$") == "xⁿ⁻¹"
+assert render(r"$x^{\alpha+1}$") == "x^(α+1)"
+assert render(r"$x^{\unknown{n}}$") == r"$x^{\unknown{n}}$"
+assert render(r"`x^{20/n}`") == "x^{20/n}"
+
 left = r"[ Realized\_{filtered}"
 right = r"Mean(R\_{5D}\mid P1\cap MA) ]"
 for separator in ("\\\n", "\n"):

@@ -24,8 +24,8 @@ for name, letter in zip(GREEK.split(), "αβγδεζηθικλμνξοπρστυ
 SCRIPTS = {
     "_": str.maketrans("0123456789+-=()aehijklmnoprstuvx",
                        "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ"),
-    "^": str.maketrans("0123456789+-=()abcdefghijklmnoprstuvwxyz",
-                       "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ"),
+    "^": str.maketrans("0123456789+-=()abcdefghijklmnoprstuvwxyz/",
+                       "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ⁄"),
 }
 DELIMITERS = {r"\[": r"\]", r"\(": r"\)", "$$": "$$", "$": "$"}
 ALIGNED = re.compile(r"\\begin\{(aligned|align\*?|gathered)\}(.*?)\\end\{\1\}", re.S)
@@ -55,8 +55,16 @@ def expression(source: str) -> str:
         if token in SCRIPTS:
             value = argument()
             table = SCRIPTS[token]
-            if value and all(ord(c) in table for c in value):
-                return value.translate(table)
+            script = value
+            if token == "^":
+                script = re.sub(r" *([/+=()-]) *", r"\1", value.strip().replace("−", "-"))
+            if script and all(ord(c) in table for c in script):
+                # A fraction slash is full height. Keep the whole exponent visibly grouped.
+                if "/" in script and not re.fullmatch(r"\([^()]*\)", script):
+                    script = f"({script})"
+                return script.translate(table)
+            if token == "^" and value and not any(c in value for c in "\\{}"):
+                return f"^({value})"
             if token == "_" and value.isalnum():
                 return "_" + value
             return token + "{" + value + "}"
