@@ -327,8 +327,14 @@ def find_images(text: str, cwd: Path, max_bytes: int = attachments.OUTPUT_MAX, *
     return images, problems
 
 
+class ClipboardError(Exception):
+    """The clipboard could not be read at all, which is not the same as holding no image."""
+
+
 def clipboard_image() -> bytes | None:
-    """Read clipboard image data or a file copied in Finder, returning PNG bytes when available."""
+    """Read a clipboard image or Finder file as bytes, or None if absent. macOS uses osascript (PNG, or
+    TIFF converted with sips); Linux with wl-paste on Wayland or xclip on X11; Windows with PowerShell. Raises
+    ClipboardError when the reader is missing, fails to start or does not answer."""
     try:
         if sys.platform == "win32":
             with tempfile.TemporaryDirectory() as tmp:
@@ -361,13 +367,13 @@ def clipboard_image() -> bytes | None:
                 if file.scheme != "file" or file.netloc not in ("", "localhost") or not path.is_absolute():
                     return None
                 if not path.is_file():
-                    raise ValueError("Cannot locate the copied file. Try dragging it here.")
+                    raise ClipboardError("Cannot locate the copied file. Try dragging it here.")
                 if path.suffix.lower() not in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
-                    raise ValueError("Unsupported file. Paste a PNG, JPEG, GIF or WebP.")
+                    raise ClipboardError("Unsupported file. Paste a PNG, JPEG, GIF or WebP.")
                 try:
                     return attachments.read(path)
                 except OSError as exc:
-                    raise ValueError("Cannot read the copied file. Check file access.") from exc
+                    raise ClipboardError("Cannot read the copied file. Check file access.") from exc
             with tempfile.TemporaryDirectory() as tmp:
                 for cls, name in (("PNGf", "clip.png"), ("TIFF", "clip.tiff")):
                     path = os.path.join(tmp, name)
@@ -387,15 +393,19 @@ def clipboard_image() -> bytes | None:
             types = subprocess.run(["wl-paste", "--list-types"], capture_output=True, text=True, timeout=5).stdout
             if "image/png" in types.split():
                 return subprocess.run(["wl-paste", "--type", "image/png"], capture_output=True, timeout=5).stdout or None
+            return None
         if shutil.which("xclip"):
             targets = subprocess.run(["xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"], capture_output=True,
                                      text=True, timeout=5).stdout
             if "image/png" in targets.split():
                 return subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png", "-o"], capture_output=True,
                                       timeout=5).stdout or None
+            return None
+    except subprocess.TimeoutExpired as exc:
+        raise ClipboardError(f"{Path(str(exc.cmd[0])).name} did not answer") from exc
     except (OSError, subprocess.SubprocessError) as exc:
-        raise ValueError("Cannot read the clipboard. Try dragging the image here.") from exc
-    return None
+        raise ClipboardError(str(exc) or type(exc).__name__) from exc
+    raise ClipboardError("install wl-clipboard (Wayland) or xclip (X11)")
 
 
 def image_path(text: str, cwd: Path) -> Path | None:

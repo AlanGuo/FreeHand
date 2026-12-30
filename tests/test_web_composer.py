@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
@@ -10,6 +11,128 @@ import test_web_timeline as timeline
 from freehand import session, workbench_state
 
 page = timeline.page
+
+
+@pytest.mark.parametrize("reload_before_save", [False, True])
+def test_editing_the_oldest_draft_keeps_it_when_the_next_draft_is_saved(page, reload_before_save):
+    first = page.eval("draftKey()")
+    stored = {first: "first", **{f"chat-{i}": "older" for i in range(2, 41)}}
+    page.eval(f"localStorage.setItem('freehand.drafts', JSON.stringify({json.dumps(stored)}))")
+    assert page.eval("freehandStorage.flush()")
+    page.eval("setInput('just edited'); grow(); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    if reload_before_save:
+        page.navigate(page.eval("location.href"))
+        page.wait_for("input.value === 'just edited'")
+    page.eval("drafts['chat-41'] = 'latest'; draftsTouched.add('chat-41'); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    saved = json.loads(workbench_state.read()["freehand.drafts"])
+    assert len(saved) == 40
+    assert saved.get(first) == "just edited"
+    assert "chat-2" not in saved and saved["chat-41"] == "latest"
+
+
+def paste_link(page, html, text, initial="", start=None):
+    return page.eval("""(() => {
+      const transfer = new DataTransfer();
+      transfer.setData('text/html', HTML);
+      transfer.setData('text/plain', TEXT);
+      setInput(INITIAL);
+      const at = START === null ? input.value.length : START;
+      input.setSelectionRange(at, at);
+      const event = new ClipboardEvent('paste', {clipboardData: transfer, bubbles: true, cancelable: true});
+      input.dispatchEvent(event);
+      return {prevented: event.defaultPrevented, value: input.value, caret: input.selectionStart};
+    })()""".replace("HTML", json.dumps(html)).replace("TEXT", json.dumps(text))
+                     .replace("INITIAL", json.dumps(initial)).replace("START", json.dumps(start)))
+
+
+def test_pasting_copied_links_shows_urls_without_changing_other_rich_text(page):
+    cases = [
+        ('<a href="https://example.com/docs?q=1">Example docs</a>', 'Example docs',
+         'https://example.com/docs?q=1'),
+        ('<meta charset="utf-8"><a href="https://example.com/a%20b">Example address</a>', 'Example address',
+         'https://example.com/a%20b'),
+        ('<a href="mailto:person@example.com">Email person</a>', 'Email person', 'mailto:person@example.com'),
+        ('<a href="https://example.com">Example</a>', 'Example', 'https://example.com'),
+    ]
+    for html, plain, expected in cases:
+        result = paste_link(page, html, plain, initial='Read ', start=5)
+        assert result == {"prevented": True, "value": "Read " + expected, "caret": 5 + len(expected)}
+
+    for html, plain in [
+        ('<p>Read <a href="https://example.com">the documentation</a> carefully</p>',
+         'Read the documentation carefully'),
+        ('<a href="https://example.com/one">One</a><a href="https://example.com/two">Two</a>', 'OneTwo'),
+        ('<a href="https://example.com">Example</a>', 'Different label'),
+        ('<a href="https://example.com">Example</a><p>More detail</p>', 'ExampleMore detail'),
+        ('<a href="https://example.com">Line one\nLine two</a>', 'Line one\nLine two'),
+        ('<a href="javascript:alert(1)">Example</a>', 'Example'),
+    ]:
+        result = paste_link(page, html, plain)
+        assert result["prevented"] is False, (html, result)
+
+
+def test_paste_shortcut_inserts_the_copied_link_address_and_saves_the_draft(page):
+    page.call("Browser.grantPermissions", {"origin": page.eval("location.origin"),
+               "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"]})
+    page.call("Page.bringToFront")
+    page.eval("input.focus()")
+    written = page.eval("""(async () => {
+      const item = new ClipboardItem({
+        'text/plain': new Blob(['Example docs'], {type: 'text/plain'}),
+        'text/html': new Blob(['<a href="https://example.com/keyboard">Example docs</a>'],
+          {type: 'text/html'}),
+      });
+      await navigator.clipboard.write([item]);
+      return true;
+    })()""")
+    assert written
+    page.eval("setInput(''); input.focus()")
+    if sys.platform == "darwin":
+        # DevTools key events bypass macOS menu shortcuts, so include the native editing command for Cmd+V.
+        key = {"key": "v", "code": "KeyV", "windowsVirtualKeyCode": 86, "modifiers": 4}
+        page.call("Input.dispatchKeyEvent", {**key, "type": "rawKeyDown", "commands": ["Paste"]})
+        page.call("Input.dispatchKeyEvent", {**key, "type": "keyUp"})
+    else:
+        ui.key(page, "v", modifiers=2)
+    page.wait_for("input.value === 'https://example.com/keyboard'")
+    page.wait_for("JSON.parse(localStorage.getItem('freehand.drafts') || '{}')[draftKey()] === "
+                  "'https://example.com/keyboard'")
+    assert page.eval("freehandStorage.flush()")
+    saved = workbench_state.read().get("freehand.drafts", "{}")
+    assert json.loads(saved)[page.eval("draftKey()")] == "https://example.com/keyboard"
+
+
+def test_a_file_paste_still_attaches_instead_of_inserting_a_link(page):
+    page.eval("""(() => {
+      window.pastedFiles = null;
+      window.originalAttach = attach;
+      attach = files => { pastedFiles = files; };
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['notes'], 'notes.txt', {type: 'text/plain'}));
+      transfer.setData('text/html', '<a href="https://example.com">Example</a>');
+      transfer.setData('text/plain', 'Example');
+      const event = new ClipboardEvent('paste', {clipboardData: transfer, bubbles: true, cancelable: true});
+      input.dispatchEvent(event);
+    })()""")
+    assert page.eval("pastedFiles.length === 1 && pastedFiles[0].name === 'notes.txt'")
+    assert page.eval("input.value") == ""
+    page.eval("attach = originalAttach")
+
+
+def test_a_copied_link_replaces_only_the_selected_draft_text(page):
+    result = page.eval("""(() => {
+      const transfer = new DataTransfer();
+      transfer.setData('text/html', '<a href="https://example.com">Example</a>');
+      transfer.setData('text/plain', 'Example');
+      setInput('before label after');
+      input.setSelectionRange(7, 12);
+      const event = new ClipboardEvent('paste', {clipboardData: transfer, bubbles: true, cancelable: true});
+      input.dispatchEvent(event);
+      return {value: input.value, caret: input.selectionStart};
+    })()""")
+    assert result == {"value": "before https://example.com after", "caret": 7 + len("https://example.com")}
 
 
 def test_enter_steers_and_modified_enter_queues_without_breaking_ime_or_newlines(page):
@@ -428,6 +551,46 @@ def test_switching_conversations_and_reloading_restores_authoritative_queue(page
     assert page.eval("view.waiting[0].dataset.id") == queue_id
     ui.click(page, "#outbox summary")
     assert page.eval("document.querySelector('#outbox .queue-body').textContent") == text
+
+
+@pytest.mark.parametrize("switch", [False, True])
+@pytest.mark.parametrize("newer", ["", "newer draft", "file", "image", "reading"])
+def test_a_failed_shell_command_returns_only_to_its_own_chat(page, tmp_path, switch, newer):
+    session.set_trust(tmp_path, True)
+    first, other = [page.eval("api('/api/sessions', {}).then(made => made.id)") for _ in range(2)]
+    page.eval(f"openSession('{first}').then(() => true)")
+    page.eval("window.originalApi = api; api = (path, body) => path.endsWith('/shell') "
+              "? new Promise((resolve, reject) => window.failShell = reject) : originalApi(path, body)")
+    page.eval("setInput('!!echo fixture'); grow(); window.sent = send(); void 0")
+    page.wait_for("Boolean(window.failShell) && !input.value")
+    if newer == "image":
+        page.eval("document.createElement('canvas').toBlob(blob => "
+                  "attach([new File([blob], 'shot.png', {type:'image/png'})]))")
+        page.wait_for("view.images.length === 1")
+    elif newer in ("file", "reading"):
+        page.eval("const file = new File(['notes'], 'doc.txt', {type:'text/plain'}); "
+                  "file.text = () => new Promise(resolve => window.finishRead = resolve); attach([file])")
+        if newer == "file":
+            page.eval("finishRead('notes')")
+            page.wait_for("view.files.length === 1")
+    elif newer:
+        page.eval(f"setInput('{newer}'); grow()")
+    if switch:
+        page.eval(f"openSession('{other}').then(() => true)")
+    page.eval("failShell(Error('Not started')); sent.then(() => true)")
+    if newer == "reading":
+        page.eval("finishRead('notes')")
+        page.wait_for("!attachmentReads.length")
+    expected = {"": "!!echo fixture", "newer draft": "newer draft"}.get(newer, "")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    saved = json.loads(workbench_state.read().get("freehand.drafts", "{}"))
+    assert saved.get(first, "") == expected and other not in saved
+    if switch:
+        assert page.eval("[input.value, view.files.length, view.images.length]") == ["", 0, 0]
+        page.eval(f"openSession('{first}').then(() => true)")
+    assert page.eval("input.value") == expected
+    assert page.eval("view.files.map(f => f.name)") == (["doc.txt"] if newer in ("file", "reading") else [])
+    assert page.eval("view.images.map(i => i.name)") == (["shot.png"] if newer == "image" else [])
 
 
 def reload_session(page, sid):

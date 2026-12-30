@@ -505,6 +505,10 @@ def test_tmux_refresh_also_queries_outer_terminal(monkeypatch):
 
 
 def test_padded_user_reply_reflows_and_recolors_without_changing_history():
+    # Rich caches ANSI sequences on styles across consoles, even after a 256-colour test.
+    from rich.style import Style
+    Style.parse.cache_clear()
+    Style._add.cache_clear()
     log = tui.ScreenLog()
     console = Console(file=log, force_terminal=True, color_system="truecolor", width=42)
     history = tui.LogConsole(console, log)

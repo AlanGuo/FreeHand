@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import unquote
 
+from markdown_it.token import Token
 from rich import box
 from rich._loop import loop_first
 from rich.console import COLOR_SYSTEMS, Console, Group
@@ -32,6 +33,7 @@ from rich.markdown import (
     CodeBlock,
     Heading,
     HorizontalRule,
+    ImageItem,
     ListItem,
     Markdown,
     MarkdownElement,
@@ -48,7 +50,8 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, questions,
                       session, style, tui, updates, usage, usercommands)
 from freehand.runtime import auth, osutil, providers
-from freehand.runtime.agent import PRICING, Agent, Cancelled, SessionBusy, base_model, image_part, plan_signs
+from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
+                                    image_part, plan_signs)
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
@@ -369,6 +372,12 @@ class _Rule(HorizontalRule):
         yield Text("---", style="markdown.hr")
 
 
+class _Image(ImageItem):
+    @classmethod
+    def create(cls, markdown: Any, token: Any) -> Any:
+        return cls(str(token.attrs.get("src", "")), False)       # a picture is its title, as before: not a link
+
+
 class _Boxed(MarkdownElement):
     new_line = False
 
@@ -418,34 +427,52 @@ class _Paragraph(Paragraph):
 class Md(Markdown):
     elements = {**Markdown.elements, "paragraph_open": _Paragraph, "boxed": _Boxed,
                 "heading_open": _Heading, "fence": _CodeBlock, "code_block": _CodeBlock,
-                "list_item_open": _ListItem, "table_open": _Table, "hr": _Rule}
+                "list_item_open": _ListItem, "table_open": _Table, "hr": _Rule, "image": _Image}
 
     def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
-        # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
         text = clean(text)
         if any(mark in text for mark in ("$", "[", r"\(", r"\begin{", r"\boxed")):
             from freehand.formulas import markdown, normalize_displays
-            super().__init__("", code_theme=code_theme, hyperlinks=False)
+            super().__init__("", code_theme=code_theme, hyperlinks=True)
             self.markup = text
             self.parsed = markdown.parse(normalize_displays(text))
         else:
-            super().__init__(text, code_theme=code_theme, hyperlinks=False)
+            super().__init__(text, code_theme=code_theme, hyperlinks=True)
         for token in self.parsed:
-            self._say_once(token.children or [])
+            if token.children:
+                token.children = self._links(token.children)
 
-    inlines = Markdown.inlines | {"link"}
+    inlines = Markdown.inlines | {"link", "link_url"}
 
     @staticmethod
-    def _say_once(tokens: list[Any]) -> None:
-        """A link whose words are its address ([app/main.py](app/main.py), <https://…>) is that address, once."""
-        for i, token in enumerate(tokens):
+    def _links(tokens: list[Any]) -> list[Any]:
+        """A link as its words and its address after them, as rich shows one that cannot be followed, and both of
+        them a link where the address is a web one. A link whose words are its address ([app/main.py](app/main.py),
+        <https://…>) is that address, once."""
+        def styled(name: str, *inside: Any) -> list[Any]:                    # drawn in the style markdown.<name>
+            return [Token("same_open", name, 1), *inside, Token("same_close", name, -1)]
+
+        def said(text: str) -> Any:
+            return Token("text", "", 0, content=text)
+
+        out: list[Any] = []
+        i = 0
+        while i < len(tokens):
+            token = tokens[i]
             if token.type != "link_open":
+                out.append(token)
+                i += 1
                 continue
             end = next(j for j in range(i, len(tokens)) if tokens[j].type == "link_close")
+            href = str(token.attrs.get("href", ""))
             words = "".join(t.content for t in tokens[i + 1:end])
-            if words and unquote(str(token.attrs.get("href", ""))).removeprefix("mailto:") == words:
-                for t, kind in ((token, "same_open"), (tokens[end], "same_close")):
-                    t.type, t.tag = kind, "link"             # drawn as a style: rich's own link adds the address
+            same = bool(words) and unquote(href).removeprefix("mailto:") == words
+            label, address = styled("link", *tokens[i + 1:end]), styled("link_url", said(href))
+            if tui.web_link(href):                                           # rich's own link: the address rides along
+                label, address = [token, *label, tokens[end]], [token, *address, tokens[end]]
+            out += label if same else [*label, said(" ("), *address, said(")")]
+            i = end + 1
+        return out
 
 
 class Deferred:
@@ -1565,8 +1592,10 @@ class Interactive:
         if console is None and sys.stdout.isatty() and sys.stdin.isatty():
             self.log = tui.ScreenLog(on_change=lambda: self.refresh())
             probe = Console()
+            # not a legacy Windows console, whatever the terminal is: the log is text that prompt_toolkit draws, and
+            # rich leaves a link's address out of what it writes to one, so no link in it could be clicked
             console = Console(file=self.log, force_terminal=True, color_system=probe.color_system,  # type: ignore[arg-type]
-                              width=probe.width, highlight=False)
+                              width=probe.width, highlight=False, legacy_windows=False)
             self.logc = tui.LogConsole(console, self.log)   # keeps every print, to draw the log again
         elif console is not None and isinstance(console.file, tui.ScreenLog):
             self.log = console.file
@@ -1639,6 +1668,7 @@ class Interactive:
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
         self.usage = usage.Monitor(session_dir)
+        session.apply_conversation_settings(self.agent)
         self.fresh = not self.resumed or not self.agent.items
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
         self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
@@ -1745,7 +1775,7 @@ class Interactive:
         tokens = round(r.stream_chars / 4)
         if tokens:
             parts.append(f"↓ {kfmt(tokens).lower()} tokens")
-        if not self.stopping:
+        if not self.stopping and not (self.prompt and self.prompt.question):   # there Esc is the dialog's
             parts.append("esc to interrupt")
         doing = "Stopping" if self.stopping else r.doing()
         while len(parts) > 1 and tui.get_cwidth(doing) + len("  " + " · ".join(parts)) + 5 > width:
@@ -1875,20 +1905,27 @@ class Interactive:
             text = text.replace(f"[Image #{n}]", shlex.quote(path))
         return re.sub(r"\[Image #\d+\] ?", "", text)
 
-    def paste_image(self) -> str | None:
+    def paste_image(self, pasted: bool = False) -> str | None:
+        """Ctrl-V, or (*pasted*) a paste that brought no text. Every way out says something: a key that seems to do
+        nothing cannot be told from one the terminal never passed on."""
         try:
             data = inputs.clipboard_image()
-        except ValueError as exc:
-            self.flash(str(exc))
+        except inputs.ClipboardError as exc:
+            self.flash(f"Nothing to paste: no text on the clipboard, and no image could be read ({exc})" if pasted
+                       else f"Could not read the clipboard ({exc})")
             return None
         if not data:
-            hint = " (Cmd+V pastes text)" if sys.platform == "darwin" else ""
-            self.flash("No image on the clipboard" + hint)
+            hint = " (Cmd+V pastes text)" if sys.platform == "darwin" and not pasted else ""
+            self.flash(("Nothing to paste: no text or image on the clipboard" if pasted else
+                        "No image on the clipboard") + hint)
             return None
         token = self.add_image(data, "clipboard")
         return token + " " if token else None
 
     def on_paste(self, data: str) -> str:
+        if not data:
+            # The terminal's own paste key (Cmd+V) sends the clipboard's text, and a copied screenshot has none.
+            return self.paste_image(pasted=True) or ""
         path = inputs.image_path(data, self.cwd)
         if path:
             token = self.add_image(attachments.read(path), path.name)
@@ -1929,10 +1966,15 @@ class Interactive:
     def make_prompt(self) -> tui.InputArea:
         auth.home().mkdir(parents=True, exist_ok=True)
         settings = session.load_settings()
+        keys = settings.get("keys") if isinstance(settings.get("keys"), dict) else {}
+        answer_key = tui.parse_key(keys.get("answer", tui.ANSWER_KEY[0]))
         area = tui.InputArea(self, commands=COMMANDS, files=inputs.FileIndex(self.cwd, project=self.file_project()),
                              history=inputs.ProjectHistory(str(auth.home() / "history"), self.cwd), style=self.style,
                              needs_arg=NEEDS_ARG, input=self.pt_input, output=self.pt_output, log=self.log,
-                             vim=settings.get("editor_mode") == "vim")
+                             vim=settings.get("editor_mode") == "vim", answer_key=answer_key or tui.ANSWER_KEY)
+        if answer_key is None:
+            area.flash('"keys": {"answer": …} in the config is not a function key or Ctrl with a letter: F2 answers',
+                       10.0)
         kind = settings.get("context_bar")
         area.bar_kind = kind if kind in meter.KINDS else "wide"
         return area
@@ -2028,7 +2070,6 @@ class Interactive:
         available = updates.notice()
         if available:
             self.renderer.notice(available)
-        updates.check_later()
         self.refresh_models_later()
         session.sync_catalog_later()
         if connections.saved_models(self.agent.cfg) is None:
@@ -2037,7 +2078,9 @@ class Interactive:
         self.pt_input, self.pt_output = self.prompt.app.input, self.prompt.app.output
         self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
         threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
+        stop_updates = threading.Event()
         try:
+            updates.check_later(stop=stop_updates)
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
             with self.pt_input.raw_mode():
                 try:
@@ -2050,6 +2093,7 @@ class Interactive:
                     self.terminal_theme.close()
         finally:
             self.close_side()
+            stop_updates.set()
             self.status_cmd.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
@@ -2468,6 +2512,7 @@ class Interactive:
     def send(self, text: str, images: list[tuple[str, bytes]] | None = None) -> bool:
         """Run one turn (in the working thread). Returns False when the turn was interrupted or failed."""
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
+        session.apply_conversation_settings(self.agent)
         asked, at, sent = text, len(self.agent.items), time.time()
 
         def record(commit: str | None) -> None:
@@ -2774,7 +2819,11 @@ class Interactive:
             self.say("Nothing to undo in this session.", "dim")
             return
         last = entries[-1]
-        changes = self.snaps.changes_since(last["commit"])
+        try:
+            changes = self.snaps.changes_since(last["commit"])
+        except SnapshotError as exc:
+            self.say(f"The files could not be checked: {exc}", "err")
+            return
         if not changes:
             self.snaps.drop(last["commit"])
             self.say(f"No file changes since before “{label_text(last)}”. /undo again to go further back.", "dim")
@@ -3788,14 +3837,9 @@ def standard_prices(models: list[str]) -> dict[str, list[str]]:
 
     result = {}
     for model in models:
-        base = base_model(model)
-        rate = PRICING.get(base)
+        rate = PRICING.get(base_model(model))
         if not rate and isinstance(catalog, dict):
-            for key in (model, base, base.lower()):
-                entry = catalog.get(key)
-                if isinstance(entry, dict) and isinstance(entry.get("pricing"), dict):
-                    rate = entry["pricing"]
-                    break
+            rate = catalog_pricing(model, catalog)
         if rate:
             result[model] = [amount(rate.get(key)) for key in fields]
     return result
@@ -3970,9 +4014,9 @@ def session_rows(found: list[dict[str, Any]], folders: bool = False) -> list[tup
         if folders:                                  # the folder first, and a title short enough to leave it room
             where = short_path(Path(str(s.get("cwd") or "?")))
             where = where if len(where) <= 40 else "…" + where[-39:]          # its end tells folders apart
-            rows.append((tui.fit(title, 44), f"{where} · {tui.ago(s['updated'])} · {calls}{cost}"))
+            rows.append((tui.fit(title, 44), f"{where} · {tui.ago(s['asked'])} · {calls}{cost}"))
         else:
-            rows.append((title, f"{tui.ago(s['updated'])} · {calls}{cost}"))
+            rows.append((title, f"{tui.ago(s['asked'])} · {calls}{cost}"))
     return rows
 
 
@@ -4014,6 +4058,33 @@ class JsonEvents:
 JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an event changes its meaning or loses a field
 
 
+def _headless_record(snaps: Snapshots, text: str) -> str | None:
+    """Checkpoint the files before a headless turn."""
+    label = (export.user_text(text).strip().splitlines() or ["headless task"])[0][:80]
+    return snaps.checkpoint(label)
+
+
+def _headless_message(session_dir: Path, text: str, at: int, commit: str | None, when: float) -> None:
+    """The message record rewind reads. Only for a turn that started: a refused one would shift every later
+    message to the wrong checkpoint."""
+    try:
+        records = json.loads(osutil.read_text(session_dir / "messages.json"))
+    except (FileNotFoundError, ValueError):
+        records = []
+    records = records if isinstance(records, list) else []
+    records.append({"items": at, "commit": commit, "text": export.user_text(text)[:4000], "time": when})
+    session._atomic_write_json(session_dir / "messages.json", records)
+
+
+def _headless_finish(snaps: Snapshots, commit: str | None) -> None:
+    if not commit:
+        return
+    try:
+        snaps.finish(commit, snaps.diff(commit, max_chars=0)["to"])
+    except SnapshotError:
+        pass
+
+
 def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, message: str | None = None,
                  overrides: dict[str, Any] | None = None) -> tuple[int, str]:
     """Run a session without the interface. A new one works on its task.md; with *message* an earlier one gets that
@@ -4052,6 +4123,18 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         agent.interrupted()
         agent.finish("interrupted", "interrupted by the user")
 
+    @contextlib.contextmanager
+    def checkpoint(text: str, at: int):
+        # Only a turn that acquired the session lock owns a place in the rewind history.
+        snaps = Snapshots(session_dir, workdir)
+        commit = _headless_record(snaps, text)
+        try:
+            _headless_message(session_dir, text, at, commit, time.time())
+            yield
+        finally:
+            _headless_finish(snaps, commit)
+
+    agent.headless_checkpoint = checkpoint
     try:
         if message is None:
             rc = agent.run()
