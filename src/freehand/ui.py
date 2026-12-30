@@ -629,6 +629,21 @@ def _wrap(self: Text, console: Console, width: int, **kwargs: Any) -> Lines:
 Text.wrap = _wrap  # type: ignore[method-assign]
 
 
+def banded(console: Console, mark: Text, body: Text, *, padded: bool = False) -> Text:
+    """Only ordinary messages have padding. Question exchanges use the upstream compact band."""
+    band = Text(style="band" if padded else "reply_band")
+    inset = padded and isinstance(console.file, tui.ScreenLog)
+    if inset:
+        blank = tui.BOX_END + " " * console.width
+        band.append(blank + "\n")
+    for i, line in enumerate(gutter(console, mark, body, inset=2 if inset else 0).split("\n")):
+        line.pad_right(max(console.width - line.cell_len, 0))
+        band.append_text(Text("\n") + line if i else line)
+    if inset:
+        band.append("\n" + blank)
+    return band
+
+
 REPLY = re.compile(r"Reply to ([0-9a-f]{12}):\n")
 
 
@@ -1145,43 +1160,25 @@ class Renderer:
         self.close_line()
         self.gap("user")
         reply = reply_pairs(text, self.asked)
-        screen = isinstance(self.c.file, tui.ScreenLog)
-        parts: list[tuple[bool, Text]] = []
-        if reply:
-            for question, answer in reply[0]:
-                parts.append((True, Text(clean(question), style="dim")))
-                if answer is not None:
-                    parts.append((False, Text(clean(answer), style="bold")))
+        if reply:                      # answers to the model's questions: each question is there to read its answer by
+            rows = [r for q, a in reply[0] for r in (
+                (Text("   "), Text(clean(q), style="dim")),
+                (Text(" › ", style="accent.bold"), Text(clean(a))) if a is not None else None) if r]
             if reply[1]:
-                parts.append((False, Text(reply[1], style="dim")))
-        if not parts:
-            lines = text.splitlines() or [""]
-            if len(lines) > 12:
-                lines = lines[:6] + [f"… {len(lines) - 9} more lines"] + lines[-3:]
-            parts.append((False, Text("\n".join(clean(line) for line in lines), style="bold")))
+                rows.append((Text("   "), Text(reply[1], style="dim")))
+            self.c.print(Deferred(lambda: Text("\n").join(banded(self.c, mark, body) for mark, body in rows),
+                                  tag="user"), no_wrap=True, crop=True)
+            self.in_turn = True
+            return
+        lines = text.splitlines() or [""]
+        if len(lines) > 12:            # the end stays in sight: a question asked after a long paste is there
+            lines = lines[:6] + [f"… {len(lines) - 9} more lines"] + lines[-3:]
+        body = Text("\n".join(clean(line) for line in lines), style="bold")
         for label in attachments or []:
-            parts[-1][1].append("\n⎿  " + label, style="dim")
-
-        def band_() -> Text:
-            band = Text(style="band")
-            blank = (tui.BOX_END if screen else "") + " " * self.c.width
-            if screen:
-                band.append(blank + "\n")
-            for i, (quote, body) in enumerate(parts):
-                if i:
-                    band.append("\n" + blank + "\n" if screen else "\n")
-                bar = Text(" │ " if screen else "   ", style="rule")
-                mark = bar if quote else Text(" › ", style="accent.bold")
-                rows = gutter(self.c, mark, body, bar if quote else None, inset=2 if screen else 0)
-                for j, line in enumerate(rows.split("\n")):
-                    if j:
-                        band.append("\n")
-                    line.pad_right(max(self.c.width - line.cell_len, 0))
-                    band.append_text(line)
-            if screen:
-                band.append("\n" + blank)
-            return band
-        self.c.print(Deferred(band_, tag="user"), no_wrap=True, crop=True)
+            body.append("\n⎿  " + label, style="dim")
+        # a shaded band across the full width sets what you sent apart from the thread (the input stays clear)
+        self.c.print(Deferred(lambda: banded(self.c, Text(" › ", style="accent.bold"), body, padded=True),
+                              tag="padded_user"), no_wrap=True, crop=True)
         self.in_turn = True
 
     def command(self, text: str) -> None:

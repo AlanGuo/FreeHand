@@ -642,8 +642,8 @@ class LogConsole:
         """The log lines your messages start on."""
         with self.lock:
             # Skip the shaded top padding so navigation lands on the first text row.
-            return [self.starts[i] + 1 for i, (objects, _) in enumerate(self.blocks)
-                    if any(getattr(o, "tag", "") == "user" for o in objects)]
+            return [self.starts[i] + (tag == "padded_user") for i, (objects, _) in enumerate(self.blocks)
+                    for o in objects if (tag := getattr(o, "tag", "")) in ("user", "padded_user")]
 
     def reflow(self, width: int, force: bool = False) -> None:
         """Draw it all again at a new *width*. While scrolled back the print at the top of the pane stays there (a

@@ -3,7 +3,7 @@
 适用于 [AlanGuo/FreeHand 的 personal 分支](https://github.com/AlanGuo/FreeHand/tree/personal) 和 macOS 交互式 CLI。
 个人版保留默认模式的模型指令和工具。Plan 和 Side 都限制项目写入，只有 Plan 添加规划指令。
 
-**Freehand v0.2.2 · personal v30（上游 `83a7733`）。**
+**Freehand v0.2.2 · personal v31（上游 `83a7733`）。**
 已包含[官方 v0.2.2](https://github.com/microsoft/FreeHand/releases/tag/v0.2.2) 的发布提交 `3650ace` 和此后 22 个 main 提交。
 启动横幅显示实际安装的个人版号。`freehand --version` 只显示上游版本。
 
@@ -11,7 +11,7 @@
 
 | 功能 | 用法和预期行为 | 自动验证 |
 | --- | --- | --- |
-| 用户消息 | 全屏上下各留一行，问题和回答分段。用 `/theme auto` 重新探测背景，终端无响应时可手动选 light 或 dark | [终端主题](tests/test_terminal_theme.py) |
+| 用户消息 | 普通消息上下各留一行，问答使用官方紧凑样式。用 `/theme auto` 重新探测背景，终端无响应时可手动选 light 或 dark | [终端主题](tests/test_terminal_theme.py) |
 | 中文选区 | 拖选或单击起点，滚动后 Shift+单击终点，松开自动复制 | [选区](scripts/freehand-update/selection.py) |
 | 推理等级 | 空闲时按 Shift+↑ / ↓，在当前模型支持的等级间切换 | [快捷键](scripts/freehand-update/check.py) |
 | 方向键 | 空输入框按 ↑ 浏览历史或取回队列。编辑时 ↑/↓ 按屏幕行移动，支持中文自动折行 | [方向键测试](tests/test_arrows_personal.py) |
@@ -112,6 +112,7 @@ v8 的 158 项测试来自下方命令中的前六个测试文件。结果仅适
 
 | 个人版 | 提交 | 变化 |
 | --- | --- | --- |
+| v31 | 问答样式 | 已发送的问答恢复官方配色和紧凑排版，普通消息保留个人版留白和配色 |
 | v30 | 上游 `83a7733` | 合入 0.2.2、问答卡片、终端链接和工具中途保存，保留 Finder 原图、分屏、Plan 和时间轴顺序 |
 | v29 | 公式 | 支持分数指数和复合指数，无法完整上标时用括号表示指数范围 |
 | v28 | 上游 `ca4b4ec` | 采用官方中文选区修复和问答解析，保留 Shift 扩选、草稿编辑、分屏和个人版升级流程 |
