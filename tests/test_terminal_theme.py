@@ -504,7 +504,7 @@ def test_tmux_refresh_also_queries_outer_terminal(monkeypatch):
     assert output.writes == ["\x1b]11;?\x1b\\", "\x1bPtmux;\x1b\x1b]11;?\x07\x1b\\"]
 
 
-def test_compact_reply_and_padded_message_reflow_without_changing_history():
+def test_reply_and_message_share_padding_without_a_gap_between_question_and_answer():
     # Rich caches ANSI sequences on styles across consoles, even after a 256-colour test.
     from rich.style import Style
     Style.parse.cache_clear()
@@ -521,17 +521,17 @@ def test_compact_reply_and_padded_message_reflow_without_changing_history():
     for theme, width in [("light", 42), ("dark", 24)]:
         renderer.set_theme(theme)
         history.reflow(width, force=True)
-        start = log.marks()[-1]
+        start = log.marks()[-1] - 1
         assert "如何部署？" in "".join(log.lines[:start])
         rows = ["".join(t for _, t in log._parse(line)).rstrip() for line in log.lines[start:-1]]
-        assert rows == ["   如何部署？", " › 先备份，再部署", "   保留副本"]
-        assert log._bounds(start + 1)[0] == 3
-        assert "48;2;" + ("233;233;228" if theme == "light" else "38;38;43") in log.lines[start]
-        assert not any("bold" in st for st, ch in log._parse(log.lines[start + 1]) if ch == "先")
+        assert rows == ["", " │ 如何部署？", " › 先备份，再部署", "   保留副本", ""]
+        assert log._bounds(start + 2)[0] == 3
+        assert any("bold" in st for st, ch in log._parse(log.lines[start + 2]) if ch == "先")
         band = console.get_style("band")
         assert band.color.triplet.hex == style.PALETTES[theme]["text"].lower()
         assert band.bgcolor.triplet.hex == style.PALETTES[theme]["band"].lower()
-        assert all("48;2;" in line for line in log.lines[start:-1])
+        background = "48;2;" + ("241;242;244" if theme == "light" else "40;41;47")
+        assert all(background in line for line in log.lines[start:-1])
     renderer.user("Reply to 123456789abc:\n手写内容")
     assert log.marks()[-1] == len(log.lines) - 5
     assert all("48;2;40;41;47" in line for line in log.lines[-6:-1])
