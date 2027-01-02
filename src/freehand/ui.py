@@ -1615,6 +1615,7 @@ class Interactive:
         self.side: Side | None = None
         self.plan_mode = False
         self.busy = False
+        self._follow = threading.Event()
         self.stopping = False
         self.quit_requested = False
         self.turns_started = 0
@@ -1946,6 +1947,8 @@ class Interactive:
             self.renderer.expand_last()
             return
         self.renderer.expanded = not self.renderer.expanded
+        if self.busy and self.renderer.expanded:
+            self._follow.set()
         if self.renderer.expanded and self.hidden_steps and not self.busy:
             self.redraw_conversation(every=True)          # the earlier steps of a resumed session too
             self.flash("Showing every step and command · ctrl+o to fold the commands")
@@ -2057,6 +2060,7 @@ class Interactive:
                     window = session.context_window(str(self.agent.cfg["model"]))
                     if window and window != self.agent.cfg.get("context_window"):
                         self.set_session_config("context_window", window)
+                        self.refresh()
             except Exception:  # noqa: BLE001  (offline or signed out: the built-in table stays in use)
                 pass
         threading.Thread(target=work, name="freehand-models", daemon=True).start()
@@ -2077,8 +2081,8 @@ class Interactive:
         self.prompt = self.make_prompt()
         self.pt_input, self.pt_output = self.prompt.app.input, self.prompt.app.output
         self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
-        threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
         stop_updates = threading.Event()
+        threading.Thread(target=self.follow_output, args=(stop_updates,), name="freehand-follow", daemon=True).start()
         try:
             updates.check_later(stop=stop_updates)
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
@@ -2094,6 +2098,7 @@ class Interactive:
         finally:
             self.close_side()
             stop_updates.set()
+            self._follow.set()
             self.status_cmd.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
@@ -2115,15 +2120,17 @@ class Interactive:
         return " · ".join(["Session saved", *used, *([cost] if cost else []),
                            f"freehand -c resumes it here (or --resume {self.dir.name})"])
 
-    def follow_output(self) -> None:
+    def follow_output(self, stop: threading.Event) -> None:
         """With ctrl+o open, the running command's whole output grows in the log as it comes."""
-        while True:
-            time.sleep(0.5)
-            r = self.renderer
-            g = r.group
-            if r.expanded and g is not None and g.block is not None and g.printed and r.tool_file \
-                    and g.calls and g.calls[-1]["result"] is None:
-                g.block.changed()
+        while not stop.is_set():
+            self._follow.wait()
+            self._follow.clear()
+            while self.busy and self.renderer.expanded and not stop.wait(0.5):
+                r = self.renderer
+                g = r.group
+                if r.expanded and g is not None and g.block is not None and g.printed and r.tool_file \
+                        and g.calls and g.calls[-1]["result"] is None:
+                    g.block.changed()
 
     def loop(self, patch_stdout: Any) -> int:
         assert self.prompt is not None
@@ -2395,6 +2402,9 @@ class Interactive:
         self.turns_started += 1
         self.turn_t0 = time.time()
         self.renderer.stream_chars = 0
+        if self.renderer.expanded:
+            self._follow.set()
+        self.refresh()
 
         def finish() -> None:
             self.return_pending()

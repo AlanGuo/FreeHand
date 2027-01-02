@@ -3,7 +3,7 @@
 适用于 [AlanGuo/FreeHand 的 personal 分支](https://github.com/AlanGuo/FreeHand/tree/personal) 和 macOS 交互式 CLI。
 个人版保留默认模式的模型指令和工具。Plan 和 Side 都限制项目写入，只有 Plan 添加规划指令。
 
-**Freehand v0.2.2 · personal v32（上游 `83a7733`）。**
+**Freehand v0.2.2 · personal v33（上游 `83a7733`）。**
 已包含[官方 v0.2.2](https://github.com/microsoft/FreeHand/releases/tag/v0.2.2) 的发布提交 `3650ace` 和此后 22 个 main 提交。
 启动横幅显示实际安装的个人版号。`freehand --version` 只显示上游版本。
 
@@ -112,6 +112,7 @@ v8 的 158 项测试来自下方命令中的前六个测试文件。结果仅适
 
 | 个人版 | 提交 | 变化 |
 | --- | --- | --- |
+| v33 | 空闲刷新 | Main 和 Side 空闲时停止定时重绘，提示到期和暂停输入按需唤醒，仅在工作时播放动画 |
 | v32 | 问答样式 | 与普通消息统一背景和外侧留白，问题保留引用竖线，下一行直接显示加粗回答 |
 | v31 | 问答样式 | 已发送的问答恢复官方配色和紧凑排版，普通消息保留个人版留白和配色 |
 | v30 | 上游 `83a7733` | 合入 0.2.2、问答卡片、终端链接和工具中途保存，保留 Finder 原图、分屏、Plan 和时间轴顺序 |

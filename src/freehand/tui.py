@@ -9,8 +9,10 @@ moves back.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
+import signal
 import sys
 import textwrap
 import threading
@@ -1216,10 +1218,12 @@ class InputArea:
             self.app = Application(layout=Layout(layout, focused_element=self.input_window),
                                    key_bindings=DynamicKeyBindings(lambda: self.active.bindings), style=style,
                                    erase_when_done=log is None, full_screen=log is not None,
-                                   color_depth=colour_depth(), refresh_interval=0.12, input=input, output=output,
+                                   color_depth=colour_depth(), input=input, output=output,
+                                   terminal_size_polling_interval=None,
                                    mouse_support=Condition(lambda: log is not None and mouse_capture[0]),
                                    editing_mode=EditingMode.VI if vim else EditingMode.EMACS)
-            self.app.before_render += lambda _: self.active._sync_question()
+            self._redraw: asyncio.TimerHandle | None = None
+            self.app.before_render += self._before_render
             if log is not None:
                 hold_screen(self.app)
         self.app.before_render += self.previews.prepare
@@ -1246,7 +1250,6 @@ class InputArea:
             self.app.after_render += self.divider.bind
         self.app.ttimeoutlen = 0.1            # a lone Esc acts at once; Esc then Enter still adds a line
         self.app.timeoutlen = 0.15            # (Esc is also the start of Esc-Enter: wait for that only briefly)
-        threading.Thread(target=self._animate, daemon=True).start()
 
     def _wide(self) -> bool:
         return self.root.split is not None and self.app.output.get_size().columns >= 96
@@ -1284,14 +1287,25 @@ class InputArea:
             self.companion = None
         self.app.invalidate()
 
-    def _animate(self) -> None:
-        """While the model works the activity line's light moves: redraw it often enough to look smooth."""
-        while True:
-            if self.app.is_running and (self.host.busy or self.companion and self.companion.host.busy):
-                self.app.invalidate()
-                time.sleep(1 / 30)
-            else:
-                time.sleep(0.1)
+    def _before_render(self, app: Application[Any]) -> None:
+        """Arm one wakeup for the next visible change. An idle prompt needs no clock."""
+        if self._redraw is not None:
+            self._redraw.cancel()
+            self._redraw = None
+        if app.is_done:
+            return
+        self._frame_size = app.output.get_size()
+        delay = self.active._sync_question()
+        now = time.monotonic()
+        for pane in (self, self.companion) if self._wide() else (self.active,):
+            if pane is None:
+                continue
+            if pane.host.busy:
+                delay = min(delay, 1 / 30)
+            if pane.flash_until > now:
+                delay = min(delay, pane.flash_until - now)
+        if delay < float("inf") and app.loop is not None:
+            self._redraw = app.loop.call_later(delay, app.invalidate)
 
     # ---- state ------------------------------------------------------------------------------------------------- #
     def read(self, prefill: str = "") -> str:
@@ -1302,7 +1316,17 @@ class InputArea:
             self.end_find()
         if self.log is not None and self.active is self:
             self.log.offset = 0                # back to the newest output
+        if not hasattr(signal, "SIGWINCH") or threading.current_thread() is not threading.main_thread():
+            self.app.pre_run_callables.append(lambda: self.app.create_background_task(self._watch_size()))
         return self.app.run()
+
+    async def _watch_size(self) -> None:
+        # Without SIGWINCH, compare to the last frame. Two resizes between polls can return to the
+        # original size while leaving an intermediate frame on screen.
+        while True:
+            await asyncio.sleep(0.5)
+            if self.app.output.get_size() != self._frame_size:
+                self.app.invalidate()
 
     @property
     def vim(self) -> bool:
@@ -1425,7 +1449,7 @@ class InputArea:
             put()
 
     def flash(self, text: str, seconds: float = 4.0) -> None:
-        self.flash_text, self.flash_until = text, time.time() + seconds
+        self.flash_text, self.flash_until = text, time.monotonic() + seconds
         self.app.invalidate()
 
     def shell_mode(self) -> bool:
@@ -1527,7 +1551,7 @@ class InputArea:
                 self.answers[self.at] = ""
             self._drafted()
 
-    def _sync_question(self) -> None:
+    def _sync_question(self) -> float:
         # Only change focus on the UI thread, not the worker that finished the turn.
         if self.question:
             key = self.question["id"]
@@ -1538,9 +1562,12 @@ class InputArea:
             # A question is answered where it arrives, whatever is in the draft, which stays as it is. Only keys
             # on their way to the draft are kept out of the answer: the card waits for a pause in the typing.
             pending = self._pending_questions()
-            if (pending and pending[0]["id"] != self.deferred_question
-                    and time.monotonic() - self.typed_at >= TYPING_PAUSE):
+            if pending and pending[0]["id"] != self.deferred_question:
+                remaining = self.typed_at + TYPING_PAUSE - time.monotonic()
+                if remaining > 0:
+                    return remaining
                 self._open_question(pending[0])
+        return float("inf")
 
     def _close_question(self) -> None:
         self.question = None
@@ -2460,7 +2487,7 @@ class InputArea:
         model, level, tail = self.host.footer_parts()
         plan: Fragments = [("class:accent.bold", "Plan")] if self._planning() else []
         heading = [("class:dim", "  " + model + (" · " if plan else ""))] + plan
-        flash = time.time() < self.flash_until
+        flash = time.monotonic() < self.flash_until
         hint: Fragments = [("class:flash", self.flash_text)] if flash and not self.finding else self._hints()
         flash = flash or bool(self.finding)                 # the search's count is never given up either
         pieces = [t for t in tail.split(" · ") if t]
